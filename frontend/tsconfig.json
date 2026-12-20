@@ -21,6 +21,7 @@
     "jsx": "react-jsx",
     "baseUrl": ".",
     "paths": {
+      "/wails/runtime.js": ["./node_modules/@wailsio/runtime/types/index.d.ts"],
       "mermaid": ["./src/mermaid-shim.d.ts"]
     }
   },

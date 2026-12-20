@@ -131,7 +131,7 @@ func unavailable() (string, error) {
 	if runtime.GOOS != "darwin" {
 		return "desktop verification requires macOS", nil
 	}
-	for _, tool := range []string{"wails", "cua-driver", "swiftc"} {
+	for _, tool := range []string{"sips", "iconutil", "codesign", "cua-driver", "swiftc"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			return err.Error(), nil
 		}

@@ -25,7 +25,7 @@ jobs:
           SOURCE_FILES=$(git diff --name-only "$BASE" HEAD -- \
             '*.go' \
             'frontend/src/**' \
-            'wails.json' \
+            'frontend/bindings/**' \
           )
 
           if [ -z "$SOURCE_FILES" ]; then

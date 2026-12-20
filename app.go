@@ -23,7 +23,7 @@ import (
 
 	"github.com/FurqanSoftware/goldmark-katex"
 	"github.com/microcosm-cc/bluemonday"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/parser"
@@ -77,10 +77,11 @@ func extractFrontmatter(source []byte) (any, []byte) {
 
 // App is bound into Wails and provides preview payloads to the frontend.
 type App struct {
-	ctx    context.Context
-	cfg    config
-	md     goldmark.Markdown
-	policy *bluemonday.Policy
+	desktop *application.App
+	window  *application.WebviewWindow
+	cfg     config
+	md      goldmark.Markdown
+	policy  *bluemonday.Policy
 
 	reviewDir    string
 	review       reviewSession
@@ -470,12 +471,9 @@ func NewApp(cfg config) (*App, error) {
 	return app, nil
 }
 
-// startup is called when the app starts. The context is saved
-// so we can call the runtime methods.
 func (a *App) startup(ctx context.Context) {
-	a.ctx = ctx
 	go a.watchForChanges(ctx, func(payload PreviewPayload) {
-		runtime.EventsEmit(ctx, "markdown-updated", payload)
+		a.desktop.Event.Emit("markdown-updated", payload)
 	})
 	a.startUpdateCheckIfEnabled()
 }
@@ -655,8 +653,8 @@ func (a *App) SetTheme(theme string) string {
 	a.theme = next
 	a.themeMu.Unlock()
 
-	if a.ctx != nil {
-		runtime.EventsEmit(a.ctx, "theme-changed", next)
+	if a.desktop != nil {
+		a.desktop.Event.Emit("theme-changed", next)
 	}
 	return next
 }
@@ -667,7 +665,7 @@ func (a *App) CurrentTheme() string {
 
 // OpenMarkdownFile shows a native file picker and loads the selected Markdown file.
 func (a *App) OpenMarkdownFile() PreviewPayload {
-	if a.ctx == nil {
+	if a.desktop == nil {
 		return errorPayload("", "Application is not ready yet.")
 	}
 
@@ -677,13 +675,15 @@ func (a *App) OpenMarkdownFile() PreviewPayload {
 		defaultDir = filepath.Dir(current)
 	}
 
-	selected, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
-		Title:            "Open Markdown File",
-		DefaultDirectory: defaultDir,
-		Filters: []runtime.FileFilter{
+	selected, err := a.desktop.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
+		CanChooseFiles: true,
+		Window:         a.window,
+		Title:          "Open Markdown File",
+		Directory:      defaultDir,
+		Filters: []application.FileFilter{
 			{DisplayName: "Markdown Files (*.md;*.markdown)", Pattern: "*.md;*.markdown"},
 		},
-	})
+	}).PromptForSingleSelection()
 	if err != nil {
 		return errorPayload(current, fmt.Sprintf("cannot open file dialog: %v", err))
 	}
@@ -695,7 +695,7 @@ func (a *App) OpenMarkdownFile() PreviewPayload {
 }
 
 func (a *App) ExportHTMLWithDialog() (string, error) {
-	if a.ctx == nil {
+	if a.desktop == nil {
 		return "", fmt.Errorf("application is not ready yet")
 	}
 
@@ -706,15 +706,16 @@ func (a *App) ExportHTMLWithDialog() (string, error) {
 
 	defaultDir := filepath.Dir(current)
 	defaultName := strings.TrimSuffix(filepath.Base(current), filepath.Ext(current)) + "-preview.html"
-	selected, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+	selected, err := a.desktop.Dialog.SaveFileWithOptions(&application.SaveFileDialogOptions{
+		Window:               a.window,
 		Title:                "Export HTML",
-		DefaultDirectory:     defaultDir,
-		DefaultFilename:      defaultName,
+		Directory:            defaultDir,
+		Filename:             defaultName,
 		CanCreateDirectories: true,
-		Filters: []runtime.FileFilter{
+		Filters: []application.FileFilter{
 			{DisplayName: "HTML Files (*.html)", Pattern: "*.html"},
 		},
-	})
+	}).PromptForSingleSelection()
 	if err != nil {
 		return "", err
 	}
@@ -726,7 +727,7 @@ func (a *App) ExportHTMLWithDialog() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	runtime.EventsEmit(a.ctx, "status-message", "Exported HTML to: "+saved)
+	a.desktop.Event.Emit("status-message", "Exported HTML to: "+saved)
 	return saved, nil
 }
 
@@ -765,8 +766,8 @@ func (a *App) refresh(target string, emit func(PreviewPayload)) PreviewPayload {
 		a.cfg.File = path
 		a.localAssets = assets
 		a.fileMu.Unlock()
-		if a.ctx != nil && path != a.lastStateKey.path {
-			runtime.WindowSetTitle(a.ctx, filepath.Base(path))
+		if a.desktop != nil && path != a.lastStateKey.path {
+			a.window.SetTitle(filepath.Base(path))
 		}
 	}
 	if a.cfg.Review {
@@ -876,7 +877,7 @@ func (a *App) ExportMarkdown(path string) (string, error) {
 }
 
 func (a *App) PrintPreview() {
-	runtime.WindowPrint(a.ctx)
+	_ = a.window.Print()
 }
 
 func resolveExportPath(sourcePath, requestedPath string) (string, error) {

@@ -4,20 +4,19 @@
 package main
 
 import (
+	"embed"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
-	"embed"
-
-	"github.com/wailsapp/wails/v2"
-	"github.com/wailsapp/wails/v2/pkg/options"
-	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
-	"github.com/wailsapp/wails/v2/pkg/options/windows"
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 //go:embed all:frontend/dist
@@ -134,23 +133,33 @@ func runDesktopApp(app *App) error {
 	userDataDir := filepath.Join(os.TempDir(), "md-preview-webview2")
 	_ = os.MkdirAll(userDataDir, 0o755)
 
-	return wails.Run(&options.App{
-		Title:  "md-preview",
-		Width:  1280,
-		Height: 840,
-		AssetServer: &assetserver.Options{
-			Assets:  assets,
-			Handler: newLocalAssetHandler(app),
-		},
-		BackgroundColour: &options.RGBA{R: 14, G: 17, B: 22, A: 1},
-		OnStartup:        app.startup,
-		Bind: []interface{}{
-			app,
-		},
-		Windows: &windows.Options{
-			WebviewUserDataPath:                 userDataDir,
-			WebviewDisableRendererCodeIntegrity: true,
-			WebviewGpuIsDisabled:                true,
-		},
+	return newDesktopApp(app, userDataDir).Run()
+}
+
+func desktopAssets(app *App) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle(localAssetPrefix, newLocalAssetHandler(app))
+	mux.Handle("/", application.BundledAssetFileServer(assets))
+	return mux
+}
+
+func newDesktopApp(app *App, userDataDir string) *application.App {
+	desktop := application.New(application.Options{
+		Name:     "md-preview",
+		Services: []application.Service{application.NewService(app)},
+		Assets:   application.AssetOptions{Handler: desktopAssets(app)},
+		Mac:      application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+		Windows:  application.WindowsOptions{WebviewUserDataPath: userDataDir, AdditionalBrowserArgs: []string{"--disable-gpu"}},
 	})
+	app.desktop = desktop
+	app.window = desktop.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title: "md-preview", Width: 1280, Height: 840, URL: "/", EnableFileDrop: true,
+		BackgroundColour: application.NewRGB(14, 17, 22),
+	})
+	start := sync.OnceFunc(func() { app.startup(desktop.Context()) })
+	app.window.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) { start() })
+	app.window.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {
+		desktop.Event.Emit("files-dropped", event.Context().DroppedFiles())
+	})
+	return desktop
 }

@@ -17,7 +17,8 @@ bin/
 dist/
 coverage.out
 *.test
-md-preview
+*.syso
+/md-preview
 md-preview.exe
 
 # Codex handoff

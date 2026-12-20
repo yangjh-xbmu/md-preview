@@ -2,18 +2,7 @@
 // OUTPUT: Desktop Markdown preview UI with safe external-link routing and document navigation.
 // POS: Main React application shell for the md-preview Wails frontend.
 import { useEffect, useRef, useState } from "react";
-import {
-	BrowserOpenURL,
-	ClipboardSetText,
-	EventsOff,
-	EventsOn,
-	OnFileDrop,
-	OnFileDropOff,
-	Quit,
-	WindowFullscreen,
-	WindowIsFullscreen,
-	WindowUnfullscreen,
-} from "../wailsjs/runtime";
+import { Application, Browser, Clipboard, Events, Window } from "/wails/runtime.js";
 import {
 	CheckForUpdates,
 	ExportHTMLWithDialog,
@@ -27,7 +16,7 @@ import {
 	SetAutoUpdateEnabled,
 	SetFile,
 	SetTheme,
-} from "../wailsjs/go/main/App";
+} from "../bindings/github.com/yangjh-xbmu/md-preview/app";
 import "github-markdown-css/github-markdown.css";
 import Prism from "prismjs";
 import "prismjs/components/prism-markup";
@@ -49,7 +38,7 @@ import "prismjs/plugins/line-numbers/prism-line-numbers";
 import "prismjs/plugins/line-numbers/prism-line-numbers.css";
 import "./App.css";
 import Review from "./Review";
-import type { main } from "../wailsjs/go/models";
+import type * as main from "../bindings/github.com/yangjh-xbmu/md-preview/models";
 import FrontmatterTable from "./FrontmatterTable";
 import { isFullscreenShortcut, isQuitShortcut } from "./keyboard";
 import { renderMermaidBlocks, reinitForTheme } from "./mermaid";
@@ -61,7 +50,7 @@ type PreviewPayload = {
 	version: string;
 	renderedAt: string;
 	error?: string;
-	review?: main.ReviewStatus;
+	review?: main.ReviewStatus | null;
 	frontmatter?: Record<string, unknown> | null;
 };
 
@@ -288,7 +277,7 @@ function App() {
 		};
 		const syncFullscreenState = async () => {
 			try {
-				const isFullscreen = await WindowIsFullscreen();
+				const isFullscreen = await Window.IsFullscreen();
 				if (mounted) {
 					setFullscreen(isFullscreen);
 				}
@@ -318,23 +307,23 @@ function App() {
 			}
 		})();
 		void syncFullscreenState();
-		EventsOn("markdown-updated", handleUpdate);
-		EventsOn("theme-changed", handleThemeChange);
-		EventsOn("status-message", handleStatusMessage);
-		EventsOn("update-status-changed", handleUpdateStatus);
+		Events.On("markdown-updated", event => handleUpdate(event.data));
+		Events.On("theme-changed", event => handleThemeChange(event.data));
+		Events.On("status-message", event => handleStatusMessage(event.data));
+		Events.On("update-status-changed", event => handleUpdateStatus(event.data));
 
 		return () => {
 			mounted = false;
 			window.clearTimeout(timeout);
-			EventsOff("markdown-updated");
-			EventsOff("theme-changed");
-			EventsOff("status-message");
-			EventsOff("update-status-changed");
+			Events.Off("markdown-updated");
+			Events.Off("theme-changed");
+			Events.Off("status-message");
+			Events.Off("update-status-changed");
 		};
 	}, []);
 
 	useEffect(() => {
-		const onDrop = (_x: number, _y: number, paths: string[]) => {
+		const onDrop = (paths: string[]) => {
 			const first = paths && paths[0] ? paths[0].trim() : "";
 			if (!first) {
 				return;
@@ -342,11 +331,7 @@ function App() {
 			void loadFromPath(first);
 		};
 
-		OnFileDrop(onDrop, false);
-
-		return () => {
-			OnFileDropOff();
-		};
+		return Events.On("files-dropped", event => onDrop(event.data));
 	}, []);
 
 	useEffect(() => {
@@ -369,7 +354,7 @@ function App() {
 			}
 
 			event.preventDefault();
-			BrowserOpenURL(href);
+			Browser.OpenURL(href);
 		};
 
 		document.addEventListener("click", onExternalLinkClick, true);
@@ -414,7 +399,7 @@ function App() {
 			}
 			if (isQuitShortcut(event)) {
 				event.preventDefault();
-				Quit();
+				Application.Quit();
 				return;
 			}
 
@@ -423,7 +408,7 @@ function App() {
 				const text = window.getSelection()?.toString() ?? "";
 				if (text.trim()) {
 					event.preventDefault();
-					void ClipboardSetText(text);
+					void Clipboard.SetText(text);
 				}
 				return;
 			}
@@ -528,7 +513,7 @@ function App() {
 			const text = window.getSelection()?.toString() ?? "";
 			if (!text.trim()) return;
 
-			void ClipboardSetText(text);
+			void Clipboard.SetText(text);
 		};
 
 		previewEl.addEventListener("mouseup", handleMouseUp);
@@ -663,15 +648,15 @@ function App() {
 	const toggleFullscreen = async () => {
 		setMenuOpen(false);
 		try {
-			const isFullscreen = await WindowIsFullscreen();
+			const isFullscreen = await Window.IsFullscreen();
 			if (isFullscreen) {
-				WindowUnfullscreen();
+				Window.UnFullscreen();
 				setFullscreen(false);
 				setActionMessage("Exited full screen.");
 				return;
 			}
 
-			WindowFullscreen();
+			Window.Fullscreen();
 			setFullscreen(true);
 			setActionMessage("Entered full screen.");
 		} catch {

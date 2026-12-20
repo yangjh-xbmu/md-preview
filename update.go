@@ -17,8 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 var appVersion = "dev"
@@ -282,8 +280,8 @@ func (a *App) setUpdateStatus(status UpdateStatus) UpdateStatus {
 	a.updateMu.Lock()
 	a.updateStatus = status
 	a.updateMu.Unlock()
-	if a.ctx != nil {
-		runtime.EventsEmit(a.ctx, updateEventName, status)
+	if a.desktop != nil {
+		a.desktop.Event.Emit(updateEventName, status)
 	}
 	return status
 }
@@ -552,10 +550,10 @@ func (a *App) InstallStagedUpdate() UpdateStatus {
 		ReleaseURL:     status.ReleaseURL,
 		CheckedAt:      time.Now().Format(time.RFC3339),
 	})
-	if a.ctx != nil {
+	if a.desktop != nil {
 		go func() {
 			time.Sleep(200 * time.Millisecond)
-			runtime.Quit(a.ctx)
+			a.desktop.Quit()
 		}()
 	}
 	return final

@@ -251,7 +251,7 @@ func desktop(dir string) error {
 	if err != nil {
 		return err
 	}
-	for _, name := range append(files, "go.mod", "go.sum", "wails.json", "build/appicon.png", "Wiki-Demo.md", "README.md") {
+	for _, name := range append(files, "go.mod", "go.sum", "build/package-mac.sh", "build/appicon.png", "Wiki-Demo.md", "README.md") {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(tmp, name)), 0700); err != nil {
 			return err
 		}
@@ -266,7 +266,7 @@ func desktop(dir string) error {
 	if err := os.CopyFS(filepath.Join(tmp, "frontend/dist"), os.DirFS("frontend/dist")); err != nil {
 		return err
 	}
-	if err := runIn(tmp, dir, "wails", "wails", "build", "-trimpath", "-s", "-m", "-nosyncgomod", "-skipbindings", "-skipembedcreate"); err != nil {
+	if err := runIn(tmp, dir, "package", "bash", "build/package-mac.sh"); err != nil {
 		return err
 	}
 	home := filepath.Join(tmp, "home")

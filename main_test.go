@@ -15,6 +15,24 @@ import (
 	"time"
 )
 
+func TestDesktopAssets(t *testing.T) {
+	handler := desktopAssets(&App{})
+	for _, tc := range []struct {
+		path, content string
+		status        int
+	}{
+		{"/", "id=\"root\"", 200},
+		{"/wails/runtime.js", "_wails", 200},
+		{localAssetPrefix + "missing", "", 404},
+	} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.content) {
+			t.Errorf("%s: status %d, expected %d and %q", tc.path, rec.Code, tc.status, tc.content)
+		}
+	}
+}
+
 func TestParseArgsDefaults(t *testing.T) {
 	var output bytes.Buffer
 	cfg, err := parseArgs([]string{"README.md"}, &output)
