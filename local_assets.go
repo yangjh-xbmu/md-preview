@@ -89,16 +89,10 @@ func localAssetToken(path string) string {
 	return fmt.Sprintf("%x", sum)
 }
 
-func (a *App) replaceLocalAssets(assets map[string]string) {
-	a.assetMu.Lock()
-	a.localAssets = assets
-	a.assetMu.Unlock()
-}
-
 func (a *App) localAssetPath(token string) (string, bool) {
-	a.assetMu.RLock()
+	a.fileMu.RLock()
 	path, ok := a.localAssets[token]
-	a.assetMu.RUnlock()
+	a.fileMu.RUnlock()
 	return path, ok
 }
 

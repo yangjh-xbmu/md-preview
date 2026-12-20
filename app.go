@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -15,7 +16,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +34,7 @@ import (
 
 type PreviewPayload struct {
 	FilePath    string `json:"filePath"`
+	Sequence    uint64 `json:"sequence"`
 	HTML        string `json:"html"`
 	Version     string `json:"version"`
 	RenderedAt  string `json:"renderedAt"`
@@ -78,12 +79,12 @@ type App struct {
 	md     goldmark.Markdown
 	policy *bluemonday.Policy
 
-	lastStateKey string
+	lastStateKey previewKey
+	sequence     uint64
 	stateMu      sync.Mutex
 	fileMu       sync.RWMutex
 	theme        string
 	themeMu      sync.RWMutex
-	assetMu      sync.RWMutex
 	localAssets  map[string]string
 
 	updateMu             sync.Mutex
@@ -479,16 +480,16 @@ func (a *App) startup(ctx context.Context) {
 
 // LoadMarkdown loads the target file and returns rendered HTML.
 func (a *App) LoadMarkdown() PreviewPayload {
-	return a.renderMarkdown()
+	return a.refresh("", nil)
 }
 
 // CurrentVersion returns file change fingerprint.
 func (a *App) CurrentVersion() string {
-	version, err := fileVersion(a.currentFilePath())
+	source, err := readSource(a.currentFilePath())
 	if err != nil {
 		return ""
 	}
-	return version
+	return sourceVersion(source)
 }
 
 // SetFile updates the target markdown path and reloads the preview.
@@ -507,13 +508,7 @@ func (a *App) SetFile(path string) PreviewPayload {
 		return errorPayload("", err.Error())
 	}
 
-	a.fileMu.Lock()
-	a.cfg.File = absPath
-	a.fileMu.Unlock()
-
-	payload := a.renderMarkdown()
-	a.emitIfChanged(payload)
-	return payload
+	return a.refresh(absPath, nil)
 }
 
 // findVaultOrWorkspaceRoot walks up the directory tree looking for an Obsidian vault
@@ -691,7 +686,7 @@ func (a *App) OpenMarkdownFile() PreviewPayload {
 		return errorPayload(current, fmt.Sprintf("cannot open file dialog: %v", err))
 	}
 	if strings.TrimSpace(selected) == "" {
-		return a.renderMarkdown()
+		return a.refresh("", nil)
 	}
 
 	return a.SetFile(selected)
@@ -734,62 +729,91 @@ func (a *App) ExportHTMLWithDialog() (string, error) {
 }
 
 func (a *App) watchForChanges() {
+	emit := func(payload PreviewPayload) {
+		runtime.EventsEmit(a.ctx, "markdown-updated", payload)
+	}
 	if !a.cfg.Watch {
-		payload := a.renderMarkdown()
-		a.emitIfChanged(payload)
+		a.refresh("", emit)
 		return
 	}
-
 	ticker := time.NewTicker(watchInterval)
 	defer ticker.Stop()
-
 	for {
 		select {
 		case <-ticker.C:
-			payload := a.renderMarkdown()
-			a.emitIfChanged(payload)
+			a.refresh("", emit)
 		case <-a.ctx.Done():
 			return
 		}
 	}
 }
 
-func (a *App) emitIfChanged(payload PreviewPayload) {
+// Serialize preview reads and publication. A failed switch never replaces the
+// current document. Direct calls return their result, only polling emits it.
+func (a *App) refresh(target string, emit func(PreviewPayload)) PreviewPayload {
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
-
-	current := stateSignature(payload)
-	if current == a.lastStateKey {
-		return
+	path := target
+	if path == "" {
+		path = a.currentFilePath()
 	}
-	a.lastStateKey = current
-	runtime.EventsEmit(a.ctx, "markdown-updated", payload)
+	payload, assets := a.renderMarkdownPayload(path, true)
+	if payload.Error != "" && target != "" {
+		return payload
+	}
+	if payload.Error == "" {
+		a.fileMu.Lock()
+		a.cfg.File = path
+		a.localAssets = assets
+		a.fileMu.Unlock()
+		if a.ctx != nil && path != a.lastStateKey.path {
+			runtime.WindowSetTitle(a.ctx, filepath.Base(path))
+		}
+	}
+	key := stateSignature(payload)
+	if emit == nil || key != a.lastStateKey {
+		a.sequence++
+		payload.Sequence = a.sequence
+		a.lastStateKey = key
+		if emit != nil {
+			emit(payload)
+		}
+	}
+	return payload
 }
 
-func (a *App) renderMarkdown() PreviewPayload {
-	return a.renderMarkdownPayload(true)
-}
-
-func (a *App) renderMarkdownPayload(rewriteLocalImages bool) PreviewPayload {
-	if rewriteLocalImages {
-		a.replaceLocalAssets(nil)
-	}
-
-	filePath := a.currentFilePath()
-	if filePath == "" {
-		return errorPayload("", "No Markdown file path configured. Run with md-preview <file.md>.")
-	}
-
-	if a.ctx != nil {
-		runtime.WindowSetTitle(a.ctx, filepath.Base(filePath))
-	}
-
-	source, err := os.ReadFile(filePath)
+func readSource(path string) ([]byte, error) {
+	source, err := os.ReadFile(path)
 	if err != nil {
-		return errorPayload(filePath, fmt.Sprintf("cannot read Markdown file: %v", err))
+		return nil, err
+	}
+	if bytes.Contains(source, []byte("\r")) {
+		source = bytes.ReplaceAll(source, []byte("\r\n"), []byte("\n"))
+		source = bytes.ReplaceAll(source, []byte("\r"), []byte("\n"))
+	}
+	return source, nil
+}
+
+func sourceVersion(source []byte) string {
+	return fmt.Sprintf("%x", sha256.Sum256(source))
+}
+
+func (a *App) renderMarkdownPayload(filePath string, rewriteLocalImages bool) (PreviewPayload, map[string]string) {
+	if filePath == "" {
+		return errorPayload("", "No Markdown file path configured. Run with md-preview <file.md>."), nil
+	}
+
+	source, err := readSource(filePath)
+	if err != nil {
+		return errorPayload(filePath, fmt.Sprintf("cannot read Markdown file: %v", err)), nil
 	}
 
 	fm, body := extractFrontmatter(source)
+	if fm != nil {
+		if _, err := json.Marshal(fm); err != nil {
+			return errorPayload(filePath, fmt.Sprintf("cannot encode Markdown frontmatter: %v", err)), nil
+		}
+	}
 
 	document := a.md.Parser().Parse(text.NewReader(body))
 	localAssets := map[string]string(nil)
@@ -799,33 +823,25 @@ func (a *App) renderMarkdownPayload(rewriteLocalImages bool) PreviewPayload {
 
 	var rendered strings.Builder
 	if err := a.md.Renderer().Render(&byteBuffer{builder: &rendered}, body, document); err != nil {
-		return errorPayload(a.cfg.File, fmt.Sprintf("cannot render Markdown: %v", err))
-	}
-
-	version, err := fileVersion(filePath)
-	if err != nil {
-		return errorPayload(filePath, err.Error())
-	}
-	if rewriteLocalImages && a.currentFilePath() == filePath {
-		a.replaceLocalAssets(localAssets)
+		return errorPayload(filePath, fmt.Sprintf("cannot render Markdown: %v", err)), nil
 	}
 
 	return PreviewPayload{
 		FilePath:    filePath,
 		HTML:        a.policy.Sanitize(rendered.String()),
-		Version:     version,
+		Version:     sourceVersion(source),
 		RenderedAt:  time.Now().Format(time.RFC3339),
 		Frontmatter: fm,
-	}
+	}, localAssets
 }
 
 func (a *App) ExportHTML(path string, theme string) (string, error) {
-	payload := a.renderMarkdownPayload(false)
+	payload, _ := a.renderMarkdownPayload(a.currentFilePath(), false)
 	if payload.Error != "" {
 		return "", fmt.Errorf("cannot export Markdown: %s", payload.Error)
 	}
 
-	target, err := resolveExportPath(a.currentFilePath(), path)
+	target, err := resolveExportPath(payload.FilePath, path)
 	if err != nil {
 		return "", err
 	}
@@ -836,7 +852,7 @@ func (a *App) ExportHTML(path string, theme string) (string, error) {
 	if themeClass == "github-dark" {
 		mermaidTheme = "dark"
 	}
-	title := html.EscapeString(filepath.Base(a.currentFilePath()))
+	title := html.EscapeString(filepath.Base(payload.FilePath))
 	output := fmt.Sprintf(exportHTMLTemplate, title, mermaidTheme, themeClass, body)
 
 	if err := os.WriteFile(target, []byte(output), 0o644); err != nil {
@@ -905,23 +921,10 @@ func (b *byteBuffer) Write(p []byte) (int, error) {
 	return b.builder.WriteString(string(p))
 }
 
-func stateSignature(state PreviewPayload) string {
-	key := struct {
-		FilePath string `json:"filePath"`
-		HTML     string `json:"html"`
-		Version  string `json:"version"`
-		Error    string `json:"error,omitempty"`
-	}{
-		FilePath: state.FilePath,
-		HTML:     state.HTML,
-		Version:  state.Version,
-		Error:    state.Error,
-	}
-	b, err := json.Marshal(key)
-	if err != nil {
-		return strconv.FormatInt(time.Now().UnixNano(), 10)
-	}
-	return string(b)
+type previewKey struct{ path, html, version, message string }
+
+func stateSignature(state PreviewPayload) previewKey {
+	return previewKey{state.FilePath, state.HTML, state.Version, state.Error}
 }
 
 func (a *App) currentFilePath() string {

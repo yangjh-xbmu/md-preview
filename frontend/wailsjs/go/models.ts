@@ -2,6 +2,7 @@ export namespace main {
 	
 	export class PreviewPayload {
 	    filePath: string;
+	    sequence: number;
 	    html: string;
 	    version: string;
 	    renderedAt: string;
@@ -15,6 +16,7 @@ export namespace main {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.filePath = source["filePath"];
+	    this.sequence = source["sequence"];
 	        this.html = source["html"];
 	        this.version = source["version"];
 	        this.renderedAt = source["renderedAt"];
