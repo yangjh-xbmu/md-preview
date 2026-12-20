@@ -10,8 +10,17 @@ import (
 )
 
 func TestReviewOptIn(t *testing.T) {
-	if _, err := parseArgs([]string{"--review", "doc.md"}, io.Discard); err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"doc.md"}, false},
+		{[]string{"--review", "doc.md"}, true},
+	} {
+		cfg, err := parseArgs(tc.args, io.Discard)
+		if err != nil || cfg.Review != tc.want || !cfg.Watch || cfg.File != "doc.md" {
+			t.Errorf("parseArgs(%q) = %+v, %v; want review=%t, watch=true, file=doc.md", tc.args, cfg, err, tc.want)
+		}
 	}
 }
 
