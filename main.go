@@ -26,8 +26,9 @@ var assets embed.FS
 var errHelp = errors.New("help requested")
 
 type config struct {
-	File  string
-	Watch bool
+	File   string
+	Watch  bool
+	Review bool
 	// Compatibility flag from the original implementation.
 	// It is ignored in Wails mode, which is now the default desktop path.
 	UseBrowser bool
@@ -77,10 +78,11 @@ func parseArgs(args []string, output io.Writer) (config, error) {
 
 	fs := flag.NewFlagSet("md-preview", flag.ContinueOnError)
 	fs.SetOutput(output)
+	fs.BoolVar(&cfg.Review, "review", false, "store a private local review baseline for each opened file")
 	fs.BoolVar(&cfg.Watch, "watch", cfg.Watch, "watch file changes")
 	fs.BoolVar(&cfg.UseBrowser, "browser", false, "kept for compatibility, still launches desktop app")
 	fs.Usage = func() {
-		_, _ = fmt.Fprintln(output, "Usage: md-preview [--browser] [--watch=false] <file.md>")
+		_, _ = fmt.Fprintln(output, "Usage: md-preview [--browser] [--watch=false] [--review] <file.md>")
 	}
 
 	if err := fs.Parse(args); err != nil {

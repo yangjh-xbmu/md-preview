@@ -59,6 +59,7 @@ type PreviewPayload = {
 	version: string;
 	renderedAt: string;
 	error?: string;
+	review?: { error?: string };
 	frontmatter?: Record<string, unknown> | null;
 };
 
@@ -820,9 +821,9 @@ function App() {
 					</div>
 				) : null}
 
-				{payload.error ? (
-					<div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-						{payload.error}
+				{payload.error || payload.review?.error ? (
+					<div role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+						{payload.error || `Review baseline unavailable: ${payload.review?.error}`}
 					</div>
 				) : null}
 
