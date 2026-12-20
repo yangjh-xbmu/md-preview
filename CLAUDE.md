@@ -20,7 +20,7 @@
 - `frontend/src/keyboard.ts`: 纯快捷键判断。`F11` 与 macOS `Option+F11` 切换原生全屏，精确 `Ctrl+Q` 调用 Wails `Quit` 退出应用；谓词测试位于 `frontend/tests/keyboard.test.ts`。
 - `frontend/src/style.css`: Tailwind 入口。
 - `frontend/src/App.css`: 渲染内容细节样式。清除 Prism 运算符、实体、URL 和 CSS 字符串的默认半透明白底，使其背景与代码块主题一致。
-- `wails.json`: 前端构建和前端文件服务配置。
+- `frontend/bindings` 保存 Wails 3 生成的类型与服务调用。Go 提供内嵌的 `/wails/runtime.js`，npm 的同版本运行库只用于类型检查。修改服务后先构建前端以满足嵌入要求，重新生成绑定并提交。
 
 ## 验证命令
 
@@ -43,7 +43,7 @@
 
 基础检查用 `-offline`。已有原生证据用 `-replay DIR`，该入口不构建、不启动 GUI，只核对保存的记录。两者和默认无窗口检查均不能证明当前版本的原生桌面行为。
 
-原生验收用 `-require-desktop`，仅限操作员已标记的专用 macOS 测试桌面，需 Swift 编译器、Wails v2 CLI、CUA Driver 及辅助功能和录屏权限。专用环境由操作员预设 `MD_PREVIEW_ISOLATED_DESKTOP=1`。该标记声明已有隔离，无法创建隔离。Wails 启动可能主动激活窗口，后台点击也无法防止启动抢焦点。共享桌面禁止设置此标记。临时构建复用前端输出和仓库内绑定，改动 Go 绑定时另做常规 Wails 构建并审查生成差异。
+原生验收用 `-require-desktop`，仅限操作员已标记的专用 macOS 测试桌面，需 Swift 编译器、macOS 打包工具、CUA Driver 及辅助功能和录屏权限。专用环境由操作员预设 `MD_PREVIEW_ISOLATED_DESKTOP=1`。该标记声明已有隔离，无法创建隔离。Wails 启动可能主动激活窗口，后台点击也无法防止启动抢焦点。共享桌面禁止设置此标记。临时构建复用前端输出和仓库内绑定，改动 Go 绑定时另做常规 Wails 构建并审查生成差异。
 
 007 验收在临时 HOME 中用 `--review --watch` 打开合成讲义。核对五次保存得到三处净变化，J、K、卡片和视图切换保持定位，窄窗为 800 点。冻结 150 人时写入 152 人，确认后磁盘基线仍为 150 人，重启保留一处变化。Esc 后按空格重入，更新到 155 人后核对查看最新变化、标记已阅、取消、确认清除和再次重启。结束使用定向中断，仅验证重启后的持久化。独立核对三种主题和窄窗截图中的遮挡、截断及对齐。
 
@@ -56,14 +56,10 @@ go test ./...
 shortcut_test_dir="$(mktemp -d)"
 (cd frontend && ./node_modules/.bin/tsc --target ES2020 --module commonjs --strict --outDir "$shortcut_test_dir" src/keyboard.ts tests/keyboard.test.ts)
 node "$shortcut_test_dir/tests/keyboard.test.js"
-wails generate module
-wails dev
-wails build
-npm --prefix frontend install
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+wails3 generate bindings -ts -b -i -names -noevents
 npm --prefix frontend run build
-# With the Vite server running at http://127.0.0.1:5173:
-playwright-cli open http://127.0.0.1:5173
-playwright-cli run-code --filename=frontend/tests/code-theme.browser.js
+bash build/package-mac.sh
 ```
 
 ## 约束

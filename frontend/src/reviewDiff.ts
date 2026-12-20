@@ -1,5 +1,5 @@
 import { diffArrays } from "diff";
-import type { main } from "../wailsjs/go/models";
+import type * as main from "../bindings/github.com/yangjh-xbmu/md-preview/models";
 
 type Snapshot = Pick<main.ReviewPair, "baseline" | "shown" | "token" | "baselineHeadings" | "shownHeadings">;
 
@@ -93,8 +93,8 @@ function alignedLines(a: string[], b: string[]): [number, number][] {
 // Both layouts navigate this same ordered list. A patch context window
 // would join changes separated by one or more unchanged lines.
 export function buildReviewDiff(pair: Snapshot): ReviewChange[] {
-	const oldDoc = documentLines(pair.baseline, pair.baselineHeadings);
-	const newDoc = documentLines(pair.shown, pair.shownHeadings);
+	const oldDoc = documentLines(pair.baseline, pair.baselineHeadings ?? []);
+	const newDoc = documentLines(pair.shown, pair.shownHeadings ?? []);
 	// Compare logical lines so appending a paragraph to an unterminated
 	// document doesn't mark its previous last line as replaced.
 	const key = (line: string) => (line.endsWith("\n") ? line.slice(0, -1) : line);

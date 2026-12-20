@@ -9,7 +9,7 @@ export async function reviewBrowser(page, evidence) {
     if (!request.url().startsWith('https://preview.invalid/assets/')) requests.push(request.url());
   });
   await page.evaluate((pair) => {
-    const app = window.go.main.App;
+    const app = window.previewService;
     app.ReviewSources = async () => [pair.baseline, pair.shown];
     app.BeginReview = async () => pair;
     app.EndReview = async (token) => {

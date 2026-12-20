@@ -128,11 +128,12 @@ md-preview ./plan.md
 
 使用 Go、Wails、React 和 Tailwind 构建。Markdown 渲染基于 goldmark，HTML 清理使用 bluemonday。
 
-需要 Go、Node.js 和 Wails CLI，以及对应平台的 Wails 构建依赖。仓库发布流程使用 Go 1.24.4、Node.js 20 和 Wails 2.12.0。
+需要 Go 1.26 或更高版本、Node.js 20 和 Wails 3.1.0 对应平台的构建依赖。Linux 使用 GTK 4 和 WebKitGTK 6.0。仓库已包含生成的绑定，日常构建无需安装 Wails CLI。
 
 ```bash
 npm --prefix frontend ci
-wails dev
+npm --prefix frontend run build
+go run . README.md
 ```
 
 构建与测试：
@@ -140,7 +141,9 @@ wails dev
 ```bash
 npm --prefix frontend run build
 go test ./...
-wails build
+go build -tags production -o build/bin/ .
+# macOS 打包为 .app
+bash build/package-mac.sh
 ```
 
 日常后台验收在仓库根目录运行。完成 `npm --prefix frontend ci` 后，首次准备无窗口浏览器，再运行验证：

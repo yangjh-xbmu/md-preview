@@ -6,8 +6,8 @@ import {
 	MarkReviewed,
 	LoadMarkdown,
 	ReviewSources,
-} from "../wailsjs/go/main/App";
-import type { main } from "../wailsjs/go/models";
+} from "../bindings/github.com/yangjh-xbmu/md-preview/app";
+import type * as main from "../bindings/github.com/yangjh-xbmu/md-preview/models";
 import { buildReviewDiff, type ReviewChange } from "./reviewDiff";
 import { renderDocument } from "./reviewRender";
 import { renderMermaidBlocks, type PreviewTheme } from "./mermaid";
@@ -78,7 +78,7 @@ export default function Review({
 	const disabled = busy || !!status.error || status.cleared;
 	const comparing = !!session;
 	useEffect(() => {
-		if (comparing || !status.pending || status.error) return;
+		if (busy || comparing || !status.pending || status.error) return;
 		let live = true;
 		setCount(undefined);
 		ReviewSources(status.epoch)
@@ -94,7 +94,7 @@ export default function Review({
 		return () => {
 			live = false;
 		};
-	}, [comparing, status.epoch, status.revision, status.pending, status.error, version]);
+	}, [busy, comparing, status.epoch, status.revision, status.pending, status.error, version]);
 
 	async function run(action: () => Promise<void>) {
 		if (busy) return;

@@ -18,6 +18,23 @@ try {
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.origin !== 'https://preview.invalid') return route.abort();
+    if (url.pathname === '/wails/runtime.js') return route.fulfill({
+      contentType: 'text/javascript',
+      body: `
+        export const Call = { ByName(name, ...args) {
+          if (!name.startsWith("main.App.")) throw Error(name);
+          return window.previewService[name.slice(9)](...args);
+        }};
+        export const Events = {
+          On(name, callback) {
+            if (name === "markdown-updated") window.updatePreview = data => callback({ data });
+            return () => {};
+          }, Off() {}
+        };
+        export const Window = { IsFullscreen: async () => false };
+        export const Application = {}, Browser = {}, Clipboard = {};
+      `,
+    });
     if (url.pathname === '/') return route.fulfill({ path: 'dist/index.html' });
     if (!/^\/assets\/[\w.-]+\.(js|css)$/.test(url.pathname)) return route.abort();
     return route.fulfill({ path: 'dist' + url.pathname });
@@ -26,13 +43,7 @@ try {
     const demo = { filePath: '/Wiki-Demo.md', html: '<h1>Wiki 演示</h1><a href="README.md">README</a>' };
     const readme = { filePath: '/README.md', html: '<h1>md-preview</h1>' };
     let sequence = 0;
-    window.runtime = {
-      EventsOnMultiple(name, callback) {
-        if (name === 'markdown-updated') window.updatePreview = callback;
-      }, EventsOff() {}, OnFileDrop() {}, OnFileDropOff() {},
-      WindowIsFullscreen: async () => false,
-    };
-    window.go = { main: { App: {
+    window.previewService = {
       LoadMarkdown: async () => {
         if (location.search === '?slow') await new Promise(resolve => { window.finishLoad = resolve; });
         return { ...demo, sequence: ++sequence };
@@ -56,9 +67,9 @@ try {
       SetTheme: async theme => theme,
       GetUpdateSettings: async () => ({ autoUpdateEnabled: false }),
       GetUpdateStatus: async () => ({ state: 'idle', autoUpdateEnabled: false }),
-    } } };
+    };
     if (location.search === '?local') {
-      const app = window.go.main.App;
+      const app = window.previewService;
       for (const method of methods) {
         app[method] = (...args) => window.reviewCall(method, ...args);
       }
@@ -69,6 +80,9 @@ try {
   const heading = name => page.getByRole('heading', { name, exact: true }).waitFor();
   const capture = name => page.screenshot({ path: join(evidence, name + '.png'), animations: 'disabled' });
   await heading('Wiki 演示');
+  assert.ok(await page.evaluate(() =>
+    !!document.elementFromPoint(100, 100)?.closest('[data-file-drop-target]')
+  ), 'Wails must accept file drops on the document');
   await menu.click();
   for (const name of ['Dark', 'Sepia', 'Light']) {
     await page.getByRole('menuitemradio', { name, exact: true }).click();

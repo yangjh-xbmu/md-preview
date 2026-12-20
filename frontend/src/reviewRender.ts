@@ -1,5 +1,5 @@
 import { diffLines } from "diff";
-import type { main } from "../wailsjs/go/models";
+import type * as main from "../bindings/github.com/yangjh-xbmu/md-preview/models";
 import { inline, type ReviewChange, type SourceRange } from "./reviewDiff";
 
 function element(tag: string, text?: string, cls?: string) {
@@ -132,15 +132,15 @@ function renderChange(
 	latest: string[],
 ) {
 	const result = element("div", undefined, "review-result");
-	const before = source ? element("pre", change.before.text) : side(pair.baselineBlocks, change.before, old);
-	const after = source ? element("pre", change.after.text) : side(pair.shownBlocks, change.after, latest);
+	const before = source ? element("pre", change.before.text) : side(pair.baselineBlocks ?? [], change.before, old);
+	const after = source ? element("pre", change.after.text) : side(pair.shownBlocks ?? [], change.after, latest);
 	// An added or removed row still belongs to a table on the other side.
 	if (!source && change.kind !== "replace") {
 		const insert = change.kind === "insert";
 		const existing = insert ? after : before;
 		const missing = insert ? before : after;
 		const line = insert ? change.before.start : change.after.start;
-		const blocks = insert ? pair.baselineBlocks : pair.shownBlocks;
+		const blocks = (insert ? pair.baselineBlocks : pair.shownBlocks) ?? [];
 		if (existing.querySelector("table")) {
 			const table = blocks.find((b) => b.start < line && b.end + 1 >= line && b.html.startsWith("<table"));
 			if (table) missing.append(fragment(table.html));
@@ -193,8 +193,8 @@ function groups(pair: main.ReviewPair, changes: ReviewChange[], source: boolean)
 			}
 		}
 		if (!source) {
-			include(pair.baselineBlocks, c.before);
-			include(pair.shownBlocks, c.after);
+			include(pair.baselineBlocks ?? [], c.before);
+			include(pair.shownBlocks ?? [], c.after);
 		}
 		const prev = result.at(-1);
 		if (prev) {
@@ -257,8 +257,8 @@ export function renderDocument(
 		right = 1;
 	const targets: HTMLElement[] = [];
 	function gap(endLeft: number, endRight: number) {
-		const next = context(pair.shownBlocks, latest, right, endRight, source);
-		const prev = split ? context(pair.baselineBlocks, old, left, endLeft, source) : [];
+		const next = context(pair.shownBlocks ?? [], latest, right, endRight, source);
+		const prev = split ? context(pair.baselineBlocks ?? [], old, left, endLeft, source) : [];
 		for (let i = 0; i < Math.max(prev.length, next.length); i++) {
 			if (!split) {
 				dom.append(next[i].node);
