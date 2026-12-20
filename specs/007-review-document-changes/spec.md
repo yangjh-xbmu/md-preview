@@ -2,7 +2,7 @@
 
 **Feature Branch** `007-review-document-changes`
 **Created** 2026-12-20
-**Status** Draft，首版范围已确认，限于只读审阅
+**Status** 只读首版已合入 `1a611af`，项目文稿人工试用通过。下列成功标准保留为验收依据，原生平台专项验证范围见 [开发说明](../../CLAUDE.md#验证命令)。
 **Input** 宏哥希望在 Agent 反复修改本地 Markdown 长文时，看清改动并检查误删。
 
 ## Clarifications

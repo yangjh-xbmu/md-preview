@@ -42,7 +42,6 @@ operator. Never set the isolation marker to bypass the guard. Report evidence
 and skipped checks. Headless tests and replay cannot establish live native behavior.
 
 <!-- SPECKIT START -->
-For additional context about technologies to be used, project structure,
-shell commands, and other important information, read the current plan
-at specs/006-mac-fullscreen-quit-shortcut/plan.md
+For read-only document review, see specs/007-review-document-changes/spec.md
+and docs/plans/007-review-architecture.md. Use CLAUDE.md for current checks.
 <!-- SPECKIT END -->
