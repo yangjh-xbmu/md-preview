@@ -782,6 +782,8 @@ function App() {
 									<button
 										key={item}
 										type="button"
+										role="menuitemradio"
+										aria-checked={theme === item}
 										className={`md-theme-choice ${theme === item ? "is-active" : ""}`}
 										onClick={() => selectTheme(item)}
 									>
