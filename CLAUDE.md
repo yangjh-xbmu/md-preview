@@ -30,6 +30,7 @@
 | --- | --- | --- | --- |
 | CLI、Markdown、安全过滤、图片 | `main.go`、`app.go`、`local_assets.go` | L0 执行 Go 测试和 vet，覆盖参数、BOM、脚注、路径与图片白名单 | 切换文档后旧图片 ID 必须失效 |
 | 审阅差异 | `review_diff.go`、`frontend/src/reviewDiff.ts` | L0 核对 Goldmark 正文标题、源码行号、连续变化组和五次保存，查看 `review-diff.log` | 两种布局共用同一份变化列表。行级超时显式报错，词级编辑距离超过 512 时保留整组原文。|
+| 007 原生审阅 | `scripts/verify/review*.go`、`focus.swift` | 专用 macOS 桌面运行 `-require-desktop`，回放 `-replay DIR`。核对 `review/` 的窗口树、截图、操作、磁盘记录和前台切换 | 旧证据缺审阅记录时无法通过完整回放。模拟样本只验证检查逻辑，不能证明原生控件角色和键盘投递 |
 | 审阅排版 | `Review.tsx`、`reviewRender.ts`、`tests/reviewBrowser.mjs` | Go 测试输出合成快照 `review-pair.json`，无窗口测试通过模拟桥接加载它。核查 `review-reading.png`、`review-inline.png`、`review-split*.png`、`headless.log` 和网络请求。覆盖切换定位、更新提示、确认失败重试和清除基线 | 未覆盖原生 WebView 和读屏播报 |
 | 快捷键、数学公式、Wiki 解析 | `keyboard.ts`、`app.go` | L0 编译并执行键盘测试，运行 KaTeX、MathML 和模拟库解析测试 | 真实 MyNotes 样本依赖特定 Windows 路径，缺失会跳过，见 tests.log |
 | 构建、Mermaid、导出 | `frontend/src`、`ExportHTML` | L0 运行 TypeScript、Vite 及现有导出测试 | 图表外观、打印对话框需专项实测 |
@@ -41,7 +42,11 @@
 
 基础检查用 `-offline`。已有原生证据用 `-replay DIR`，该入口不构建、不启动 GUI，只核对保存的记录。两者和默认无窗口检查均不能证明当前版本的原生桌面行为。
 
-原生验收用 `-require-desktop`，仅限独立测试机或虚拟机的 macOS 图形会话，需 Wails v2 CLI、CUA Driver 及辅助功能和录屏权限。专用环境由操作员预设 `MD_PREVIEW_ISOLATED_DESKTOP=1`。该标记声明已有隔离，无法创建隔离。Wails 启动可能主动激活窗口，后台点击也无法防止启动抢焦点。共享桌面禁止设置此标记。临时构建复用前端输出和仓库内绑定，改动 Go 绑定时另做常规 Wails 构建并审查生成差异。
+原生验收用 `-require-desktop`，仅限独立测试机或虚拟机的 macOS 图形会话，需 Swift 编译器、Wails v2 CLI、CUA Driver 及辅助功能和录屏权限。专用环境由操作员预设 `MD_PREVIEW_ISOLATED_DESKTOP=1`。该标记声明已有隔离，无法创建隔离。Wails 启动可能主动激活窗口，后台点击也无法防止启动抢焦点。共享桌面禁止设置此标记。临时构建复用前端输出和仓库内绑定，改动 Go 绑定时另做常规 Wails 构建并审查生成差异。
+
+007 验收在临时 HOME 中用 `--review --watch` 打开合成讲义。核对五次保存得到三处净变化，J、K、卡片和视图切换保持定位，窄窗为 800 点。冻结 150 人时写入 152 人，确认后磁盘基线仍为 150 人，重启保留一处变化。Esc 后按空格重入，更新到 155 人后核对查看最新变化、标记已阅、取消、确认清除和再次重启。结束使用定向中断，仅验证重启后的持久化。独立核对三种主题和窄窗截图中的遮挡、截断及对齐。
+
+`review/focus.log` 记录审阅启动前、激活事件及末尾的前台进程号。出现前台变化时单独报告，功能通过不代表可在共享桌面运行。未覆盖 VoiceOver 播报及原生菜单退出。历史截图仅限本机复核，不上传。
 
 临时证据目录见命令输出。只报告实际通过的层次，保留失败时的日志与最后一次窗口状态。
 

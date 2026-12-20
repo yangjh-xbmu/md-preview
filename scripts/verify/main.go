@@ -20,11 +20,11 @@ func main() {
 		os.Exit(2)
 	}
 	if *replay != "" {
-		if err := checkEvidence(*replay); err != nil {
+		if err := checkDesktop(*replay); err != nil {
 			fmt.Fprintln(os.Stderr, "FAIL replay:", err)
 			os.Exit(1)
 		}
-		fmt.Println("PASS replay: archived themes and Wiki evidence only, no live desktop check")
+		fmt.Println("PASS replay: archived themes, Wiki and review evidence only, no live desktop check")
 		return
 	}
 	dir, err := os.MkdirTemp("", "md-preview-evidence-")
@@ -104,7 +104,7 @@ func verify(dir string, offline, required bool) error {
 		if err := runIn("frontend", dir, "headless", "node", "tests/headless.mjs", dir); err != nil {
 			return fmt.Errorf("headless UI: %w; check frontend dependencies and Chromium Headless Shell", err)
 		}
-		fmt.Println("PASS headless: theme selection and Wiki navigation (simulated Wails bindings)")
+		fmt.Println("PASS headless: themes, Wiki and review (simulated Wails bindings)")
 		fmt.Println("SKIP native L1/L2: no desktop app or CUA started")
 		return nil
 	}
@@ -118,11 +118,11 @@ func verify(dir string, offline, required bool) error {
 	if err := desktop(dir); err != nil {
 		return fmt.Errorf("L1: %w", err)
 	}
-	fmt.Println("PASS L1: desktop theme selection and Wiki navigation")
-	if err := checkEvidence(dir); err != nil {
+	fmt.Println("PASS L1: desktop themes, Wiki and review workflow")
+	if err := checkDesktop(dir); err != nil {
 		return fmt.Errorf("L2: %w", err)
 	}
-	fmt.Println("PASS L2: window, accessibility trees and screenshots")
+	fmt.Println("PASS L2: window, accessibility trees, screenshots, review source and baseline")
 	return nil
 }
 
@@ -130,7 +130,7 @@ func unavailable() (string, error) {
 	if runtime.GOOS != "darwin" {
 		return "desktop verification requires macOS", nil
 	}
-	for _, tool := range []string{"wails", "cua-driver"} {
+	for _, tool := range []string{"wails", "cua-driver", "swiftc"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			return err.Error(), nil
 		}
