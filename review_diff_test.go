@@ -95,42 +95,4 @@ func TestReviewRenderedPair(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if dir := os.Getenv("MD_PREVIEW_REVIEW_FIXTURE"); dir != "" {
-		const base = `# 生成式人工智能与新闻生产
-
-## 一、研究背景
-
-从选题策划到稿件核查，生成式人工智能正逐步进入新闻编辑室。工具缩短了初稿写作时间，也让编辑重新思考哪些判断必须由人完成。
-
-## 二、研究方法
-
-本研究选取了 120 名新闻从业者。
-
-研究覆盖报社、广播电视台和数字媒体。
-
-我们采用问卷调查，考察智能工具对采编流程的影响。
-
-## 三、主要发现
-
-受访者平均每周使用智能工具 3 次。
-
-| 采编环节 | 主要用途 | 人工复核 |
-| --- | --- | --- |
-| 资料整理 | 提取线索 | 溯源 |
-| 稿件撰写 | 整理结构 | 校对 |
-| 事实核查 | 交叉比对 | 数据原件 |
-`
-		shown := strings.NewReplacer("120", "150", "问卷调查", "深度访谈", "3 次", "5 次").Replace(base)
-		saveNote(t, path, base)
-		lecture := reviewApp(t, t.TempDir(), path)
-		lecture.LoadMarkdown()
-		saveNote(t, path, shown)
-		data, err := json.Marshal(begin(t, lecture, base, shown))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "lecture-pair.json"), data, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
 }

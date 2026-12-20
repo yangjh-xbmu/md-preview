@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -237,81 +236,17 @@ func verifyThemes(dir string, params map[string]any, ready func(snapshot) bool) 
 	return click(menu.token("AXPopUpButton", "Menu"))
 }
 
-func packageDesktop(dir string) error {
+func desktop(dir string) error {
+	// Package in isolation so Wails cannot replace the developer's app or bindings.
 	build, err := filepath.Abs("build")
 	if err != nil {
 		return err
-	}
-	tmp, err := os.MkdirTemp(build, ".pack-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(tmp)
-	if err = buildDesktop(tmp, dir); err != nil {
-		return err
-	}
-	dst := filepath.Join(dir, "desktop")
-	if err = copyDesktop(tmp, dst); err != nil {
-		return err
-	}
-	if err = run(dir, "verifier", "go", "build", "-trimpath", "-o", filepath.Join(dst, "verify"), "./scripts/verify"); err != nil {
-		return err
-	}
-	fmt.Println("Bundle:", dst)
-	return nil
-}
-
-// Only the native executables and public Wiki fixtures cross the VM boundary.
-func copyDesktop(src, dst string) error {
-	const app = "build/bin/md-preview.app"
-	if err := os.CopyFS(filepath.Join(dst, app), os.DirFS(filepath.Join(src, app))); err != nil {
-		return err
-	}
-	for _, name := range []string{"monitor", "Wiki-Demo.md", "README.md"} {
-		data, err := os.ReadFile(filepath.Join(src, name))
-		if err != nil {
-			return err
-		}
-		mode := os.FileMode(0600)
-		if name == "monitor" {
-			mode = 0700
-		}
-		if err = os.WriteFile(filepath.Join(dst, name), data, mode); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func desktop(dir string, prepared bool) error {
-	var build string
-	var err error
-	if !prepared {
-		build, err = filepath.Abs("build")
-		if err != nil {
-			return err
-		}
 	}
 	tmp, err := os.MkdirTemp(build, ".verify-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	if prepared {
-		exe, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		if err = copyDesktop(filepath.Dir(exe), tmp); err != nil {
-			return err
-		}
-	} else if err = buildDesktop(tmp, dir); err != nil {
-		return err
-	}
-	return runDesktop(tmp, dir)
-}
-
-func buildDesktop(tmp, dir string) error {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		return err
@@ -334,15 +269,6 @@ func buildDesktop(tmp, dir string) error {
 	if err := runIn(tmp, dir, "wails", "wails", "build", "-trimpath", "-s", "-m", "-nosyncgomod", "-skipbindings", "-skipembedcreate"); err != nil {
 		return err
 	}
-	// Swift defaults to the host OS, which can be newer than the test guest.
-	arch := runtime.GOARCH
-	if arch == "amd64" {
-		arch = "x86_64"
-	}
-	return run(dir, "swift", "swiftc", "-target", arch+"-apple-macos13.0", "scripts/verify/focus.swift", "-o", filepath.Join(tmp, "monitor"))
-}
-
-func runDesktop(tmp, dir string) error {
 	home := filepath.Join(tmp, "home")
 	cfg := filepath.Join(home, "Library/Application Support/md-preview")
 	if err := os.MkdirAll(cfg, 0700); err != nil {

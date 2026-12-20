@@ -2,6 +2,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -14,16 +15,8 @@ func main() {
 	required := flag.Bool("require-desktop", false, "run native Wails/CUA checks on an isolated desktop only")
 	offline := flag.Bool("offline", false, "run build and unit checks without a browser")
 	replay := flag.String("replay", "", "validate saved native evidence only, without launching an app")
-	pack := flag.Bool("pack-desktop", false, "build an offline macOS desktop test bundle without launching it")
-	prepared := flag.Bool("prepared", false, "with -require-desktop, run the adjacent prebuilt bundle on the isolated Mac")
 	flag.Parse()
-	modes := 0
-	for _, enabled := range []bool{*pack, *offline, *required, *replay != ""} {
-		if enabled {
-			modes++
-		}
-	}
-	if modes > 1 || (*prepared && !*required) || flag.NArg() != 0 {
+	if flag.NArg() != 0 || (*required && *offline) || (*replay != "" && (*required || *offline)) {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -41,17 +34,7 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Println("Evidence:", dir)
-	switch {
-	case *prepared:
-		err = runPrepared(dir)
-	case *pack:
-		if err = verify(dir, true, false); err == nil {
-			err = packageDesktop(dir)
-		}
-	default:
-		err = verify(dir, *offline, *required)
-	}
-	if err != nil {
+	if err := verify(dir, *offline, *required); err != nil {
 		fmt.Fprintln(os.Stderr, "FAIL", err)
 		os.Exit(1)
 	}
@@ -89,10 +72,8 @@ func runIn(work, dir, name, program string, args ...string) error {
 }
 
 func verify(dir string, offline, required bool) error {
-	if required {
-		if err := requireIsolation(); err != nil {
-			return err
-		}
+	if required && os.Getenv("MD_PREVIEW_ISOLATED_DESKTOP") != "1" {
+		return fmt.Errorf("native Wails may activate its window; -require-desktop needs MD_PREVIEW_ISOLATED_DESKTOP=1 on a dedicated test desktop")
 	}
 	// Go embeds the Vite output, which is absent in a fresh checkout.
 	if err := run(dir, "frontend", "npm", "--prefix", "frontend", "run", "build"); err != nil {
@@ -121,39 +102,21 @@ func verify(dir string, offline, required bool) error {
 		return nil
 	}
 	if !required {
-		if err := runIn("frontend", dir, "headless", "node", "tests/headless.mjs", dir); err != nil {
-			return fmt.Errorf("headless UI: %w; check frontend dependencies and Chromium Headless Shell", err)
+		if err := headless(dir); err != nil {
+			return fmt.Errorf("headless UI: %w", err)
 		}
-		fmt.Println("PASS headless: themes, Wiki and review (simulated Wails bindings)")
+		fmt.Println("PASS headless: themes, Wiki, rendering and local Go review workflow")
 		fmt.Println("SKIP native L1/L2: no desktop app or CUA started")
 		return nil
 	}
-	return nativeChecks(dir, false)
-}
-
-func requireIsolation() error {
-	if os.Getenv("MD_PREVIEW_ISOLATED_DESKTOP") != "1" {
-		return fmt.Errorf("native Wails may activate its window; -require-desktop needs MD_PREVIEW_ISOLATED_DESKTOP=1 on a dedicated test desktop")
-	}
-	return nil
-}
-
-func runPrepared(dir string) error {
-	if err := requireIsolation(); err != nil {
-		return err
-	}
-	return nativeChecks(dir, true)
-}
-
-func nativeChecks(dir string, prepared bool) error {
-	reason, err := unavailable(prepared)
+	reason, err := unavailable()
 	if err != nil {
 		return err
 	}
 	if reason != "" {
 		return fmt.Errorf("desktop required: %s", reason)
 	}
-	if err := desktop(dir, prepared); err != nil {
+	if err := desktop(dir); err != nil {
 		return fmt.Errorf("L1: %w", err)
 	}
 	fmt.Println("PASS L1: desktop themes, Wiki and review workflow")
@@ -164,15 +127,11 @@ func nativeChecks(dir string, prepared bool) error {
 	return nil
 }
 
-func unavailable(prepared bool) (string, error) {
+func unavailable() (string, error) {
 	if runtime.GOOS != "darwin" {
 		return "desktop verification requires macOS", nil
 	}
-	tools := []string{"cua-driver"}
-	if !prepared {
-		tools = append(tools, "wails", "swiftc")
-	}
-	for _, tool := range tools {
+	for _, tool := range []string{"wails", "cua-driver", "swiftc"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			return err.Error(), nil
 		}
@@ -188,4 +147,29 @@ func unavailable(prepared bool) (string, error) {
 		return "missing Accessibility or Screen Recording permission", nil
 	}
 	return "", nil
+}
+
+// Share the exact desktop scenarios with the headless run. The test binary
+// serves only this browser via pipes and never starts the desktop runtime.
+func headless(dir string) error {
+	var steps []map[string]any
+	for _, s := range reviewSteps() {
+		steps = append(steps, map[string]any{"name": s.name, "action": s.action, "doc": s.doc, "base": s.base, "button": s.button, "text": s.text})
+	}
+	data, err := json.Marshal(steps)
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(filepath.Join(dir, "steps.json"), data, 0600); err != nil {
+		return err
+	}
+	bin := filepath.Join(dir, "review-test")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	if err = run(dir, "bridge-build", "go", "test", "-c", "-o", bin, "."); err != nil {
+		return err
+	}
+	defer os.Remove(bin)
+	return runIn("frontend", dir, "headless", "node", "tests/headless.mjs", dir, bin)
 }

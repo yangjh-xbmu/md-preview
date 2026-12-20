@@ -13,7 +13,30 @@ import (
 )
 
 const lectureName = "课堂讲义.md"
-const lectureA = "# 生成式人工智能与新闻生产\n\n## 研究方法\n\n样本为 120 人。\n\n采用问卷调查。\n\n每周使用 3 次。\n"
+const lectureA = `# 生成式人工智能与新闻生产
+
+## 一、研究背景
+
+从选题策划到稿件核查，生成式人工智能正逐步进入新闻编辑室。工具缩短了初稿写作时间，也让编辑重新思考哪些判断必须由人完成。
+
+## 二、研究方法
+
+样本为 120 人。
+
+研究覆盖报社、广播电视台和数字媒体。
+
+采用问卷调查。
+
+## 三、主要发现
+
+每周使用 3 次。
+
+| 采编环节 | 主要用途 | 人工复核 |
+| --- | --- | --- |
+| 资料整理 | 提取线索 | 溯源 |
+| 稿件撰写 | 整理结构 | 校对 |
+| 事实核查 | 交叉比对 | 数据原件 |
+`
 
 // Each step describes an action and the independent observations required
 // after it. The same assertions run against archived and live responses.
