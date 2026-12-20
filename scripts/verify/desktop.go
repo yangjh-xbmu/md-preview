@@ -22,6 +22,7 @@ type element struct {
 }
 
 type snapshot struct {
+	Bounds   struct{ X, Y, Width, Height float64 } `json:"window_bounds"`
 	PID      int
 	Window   int    `json:"window_id"`
 	Title    string `json:"window_title"`
@@ -190,7 +191,7 @@ func (s snapshot) selectedTheme() string {
 	return selected
 }
 
-func verifyThemes(dir string, params map[string]any) error {
+func verifyThemes(dir string, params map[string]any, ready func(snapshot) bool) error {
 	click := func(token string) error {
 		if token == "" {
 			return errors.New("missing theme control")
@@ -199,7 +200,7 @@ func verifyThemes(dir string, params map[string]any) error {
 	}
 	open := func(name string) (snapshot, error) {
 		s, err := capture(dir, name+"-closed", params, func(s snapshot) bool {
-			return s.ready(true) && s.token("AXStaticText", "THEME") == ""
+			return ready(s) && s.token("AXStaticText", "THEME") == ""
 		})
 		if err != nil {
 			return s, err
@@ -208,7 +209,7 @@ func verifyThemes(dir string, params map[string]any) error {
 			return s, err
 		}
 		return capture(dir, name, params, func(s snapshot) bool {
-			return s.ready(true) && s.token("AXStaticText", "THEME") != ""
+			return ready(s) && s.token("AXStaticText", "THEME") != ""
 		})
 	}
 	menu, err := open("theme-initial")
@@ -276,6 +277,13 @@ func desktop(dir string) error {
 	if err := os.WriteFile(filepath.Join(cfg, "settings.json"), []byte(`{"autoUpdateEnabled":false}`), 0600); err != nil {
 		return err
 	}
+	if err := wikiDesktop(tmp, dir, home); err != nil {
+		return err
+	}
+	return reviewDesktop(tmp, filepath.Join(dir, "review"), home, cfg)
+}
+
+func wikiDesktop(tmp, dir, home string) error {
 	file, err := filepath.Abs("Wiki-Demo.md")
 	if err != nil {
 		return err
@@ -300,7 +308,7 @@ func desktop(dir string) error {
 		return err
 	}
 	params := map[string]any{"pid": pid, "window_id": id, "session": fmt.Sprintf("md-preview-%d", pid), "tree_format": "elements"}
-	if err := verifyThemes(dir, params); err != nil {
+	if err := verifyThemes(dir, params, func(s snapshot) bool { return s.ready(true) }); err != nil {
 		return err
 	}
 	before, err := capture(dir, "before", params, func(s snapshot) bool { return s.ready(true) && s.token("AXMenuItem", "Light") == "" })
