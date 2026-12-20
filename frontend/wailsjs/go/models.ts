@@ -66,7 +66,23 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class ReviewHeading {
+	    line: number;
+	    title: string;
+
+	    static createFrom(source: any = {}) {
+	        return new ReviewHeading(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.line = source["line"];
+	        this.title = source["title"];
+	    }
+	}
 	export class ReviewPair {
+	    baselineHeadings: ReviewHeading[];
+	    shownHeadings: ReviewHeading[];
 	    baseline: string;
 	    shown: string;
 	    token: string;
@@ -77,10 +93,30 @@ export namespace main {
 
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.baselineHeadings = this.convertValues(source["baselineHeadings"], ReviewHeading);
+	        this.shownHeadings = this.convertValues(source["shownHeadings"], ReviewHeading);
 	        this.baseline = source["baseline"];
 	        this.shown = source["shown"];
 	        this.token = source["token"];
 	    }
+
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 
 	export class UpdateSettings {

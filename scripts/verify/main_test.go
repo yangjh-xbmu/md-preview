@@ -57,7 +57,7 @@ case "$*" in *headless.mjs*) exit "$FAIL_BROWSER";; esac
 				t.Fatal(readErr)
 			}
 			calls := string(raw)
-			if strings.Contains(calls, "cua-driver") || strings.Contains(calls, "wails") ||
+			if !strings.Contains(calls, "reviewDiff.test.js") || strings.Contains(calls, "cua-driver") || strings.Contains(calls, "wails") ||
 				strings.Contains(calls, "headless.mjs") != tc.browser || (err != nil) != tc.failBrowser {
 				t.Fatalf("unsafe or incorrect path: %v\n%s", err, calls)
 			}
