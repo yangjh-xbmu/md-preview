@@ -6,7 +6,7 @@ Small Go and Wails app for previewing a local Markdown file as rendered GitHub-s
 
 ## Logic
 
-The CLI validates one `.md` or `.markdown` file, starts the Wails desktop app, renders the file with goldmark GFM and footnote support, sanitizes generated HTML with bluemonday, and serves the React preview surface. When watch mode is enabled, the desktop backend polls the file version and emits reload events after the file changes.
+The CLI validates one `.md` or `.markdown` file, starts the Wails desktop app, renders the file with goldmark GFM, footnote and KaTeX math support, sanitizes generated HTML with bluemonday, and serves the React preview surface. When watch mode is enabled, the desktop backend polls the file version and emits reload events after the file changes.
 
 ## Constraints
 
@@ -21,8 +21,8 @@ The CLI validates one `.md` or `.markdown` file, starts the Wails desktop app, r
 | Area | File | Purpose |
 | --- | --- | --- |
 | CLI entry | `main.go` | Argument parsing, file validation, compatibility flags, Wails app startup |
-| Preview styles | `frontend/src/App.css` | Desktop shell, Markdown content, footnotes, themes, print and frontmatter styling |
-| Desktop backend | `app.go` | Wails binding, Markdown rendering, footnote sanitization, file watching, export and print actions |
+| Preview styles | `frontend/src/App.css` | Desktop shell, Markdown content, footnotes, themes, transparent syntax token backgrounds, print and frontmatter styling |
+| Desktop backend | `app.go` | Wails binding, Markdown rendering, footnote and KaTeX sanitization, file watching, export and print actions |
 | Local image assets | `local_assets.go` | Relative image resolution, opaque resource IDs, allowlisted Wails asset responses |
 | Frontend shell | `frontend/src/App.tsx` | Preview state, shortcuts, Wiki history, external-link routing, menus and document actions |
 | Mermaid helper | `frontend/src/mermaid.ts` | Mermaid initialize, theme mapping, per-block SVG render with error isolation |
@@ -40,5 +40,6 @@ checks. A skipped desktop run does not establish desktop behavior.
 
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
-shell commands, and other important information, read `specs/005-wiki-link-navigation/plan.md`.
+shell commands, and other important information, read the current plan
+at specs/006-mac-fullscreen-quit-shortcut/plan.md
 <!-- SPECKIT END -->

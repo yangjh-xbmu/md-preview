@@ -118,6 +118,45 @@ func TestLoadMarkdownRendersAndSanitizes(t *testing.T) {
 	}
 }
 
+func TestLoadMarkdownRendersMath(t *testing.T) {
+	dir := t.TempDir()
+	md := filepath.Join(dir, "doc.md")
+	source := strings.Join([]string{
+		"Inline $h \\geq 2$ math.",
+		"",
+		"$$",
+		"\\sqrt{x^2+1} = \\frac{a}{b}",
+		"$$",
+	}, "\n")
+	if err := os.WriteFile(md, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	app, err := NewApp(config{File: md, Watch: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := app.LoadMarkdown()
+	if payload.Error != "" {
+		t.Fatalf("expected success, got error %q", payload.Error)
+	}
+	for _, want := range []string{
+		`class="katex"`,
+		`class="katex-display"`,
+		"<math",
+		"application/x-tex",
+		"<svg",
+		`style="height:`,
+	} {
+		if !strings.Contains(payload.HTML, want) {
+			t.Fatalf("expected sanitized HTML to keep %q, got: %s", want, payload.HTML)
+		}
+	}
+	if strings.Contains(strings.ToLower(payload.HTML), "<script") {
+		t.Fatalf("script tag was not sanitized: %s", payload.HTML)
+	}
+}
+
 func TestLoadMarkdownRendersHeadingWithUTF8BOM(t *testing.T) {
 	dir := t.TempDir()
 	md := filepath.Join(dir, "doc.md")
@@ -439,6 +478,82 @@ func TestResolveWikiLink(t *testing.T) {
 	}
 }
 
+func TestResolveWikiLink_ObsidianVault(t *testing.T) {
+	vaultDir := t.TempDir()
+
+	// Create .obsidian directory to mark vault root
+	if err := os.MkdirAll(filepath.Join(vaultDir, ".obsidian"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create subdirectories: 00_Inbox and 20_Library/理论
+	inboxDir := filepath.Join(vaultDir, "00_Inbox")
+	libDir := filepath.Join(vaultDir, "20_Library", "理论")
+	if err := os.MkdirAll(inboxDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(libDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	currentNote := filepath.Join(inboxDir, "知识的诅咒.md")
+	if err := os.WriteFile(currentNote, []byte("# 知识的诅咒"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	targetNote := filepath.Join(libDir, "分布式认知.md")
+	if err := os.WriteFile(targetNote, []byte("# 分布式认知"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	app, err := NewApp(config{File: currentNote, Watch: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Case 1: Vault-relative link (standard Obsidian style with path)
+	resolvedVaultRel := app.ResolveWikiLink("20_Library/理论/分布式认知")
+	if resolvedVaultRel != targetNote {
+		t.Fatalf("expected %q, got %q", targetNote, resolvedVaultRel)
+	}
+
+	// Case 2: Bare title link (Obsidian shortest-path style)
+	resolvedBare := app.ResolveWikiLink("分布式认知")
+	if resolvedBare != targetNote {
+		t.Fatalf("expected %q, got %q", targetNote, resolvedBare)
+	}
+
+	// Case 3: Partial folder link with .html
+	resolvedPartial := app.ResolveWikiLink("理论/分布式认知.html")
+	if resolvedPartial != targetNote {
+		t.Fatalf("expected %q, got %q", targetNote, resolvedPartial)
+	}
+}
+
+func TestResolveWikiLink_RealMyNotes(t *testing.T) {
+	notePath := `D:\Users\yangjh\Desktop\repos\MyNotes\00_Inbox\知识的诅咒.md`
+	if _, err := os.Stat(notePath); err != nil {
+		t.Skip("local file not found")
+	}
+
+	app, err := NewApp(config{File: notePath, Watch: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	target := app.ResolveWikiLink("20_Library/理论/分布式认知")
+	t.Logf("Resolved vault-relative target: %s", target)
+	if !strings.HasSuffix(filepath.ToSlash(target), "20_Library/理论/分布式认知.md") {
+		t.Fatalf("unexpected target: %s", target)
+	}
+
+	bareTarget := app.ResolveWikiLink("分布式认知")
+	t.Logf("Resolved bare title target: %s", bareTarget)
+	if !strings.HasSuffix(filepath.ToSlash(bareTarget), "20_Library/理论/分布式认知.md") {
+		t.Fatalf("unexpected bare target: %s", bareTarget)
+	}
+}
+
 func TestExportHTMLIncludesFootnoteStyles(t *testing.T) {
 	dir := t.TempDir()
 	md := filepath.Join(dir, "note.md")
@@ -753,6 +868,38 @@ func TestExportHTMLIncludesMermaidRuntime(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(exported), "<script>alert(1)</script>") {
 		t.Fatalf("expected inline script tag to be sanitized in export")
+	}
+}
+
+func TestExportHTMLMathFallsBackToMathML(t *testing.T) {
+	dir := t.TempDir()
+	md := filepath.Join(dir, "note.md")
+	if err := os.WriteFile(md, []byte("Area $A = \\pi r^2$.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	app, err := NewApp(config{File: md, Watch: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	outputPath, err := app.ExportHTML("", "github-light")
+	if err != nil {
+		t.Fatalf("expected export success: %v", err)
+	}
+	defer os.Remove(outputPath)
+
+	raw, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("expected exported file: %v", err)
+	}
+
+	exported := string(raw)
+	if !strings.Contains(exported, "<math") {
+		t.Fatalf("expected exported HTML to keep MathML markup, got: %s", exported)
+	}
+	if !strings.Contains(exported, ".katex-html") {
+		t.Fatalf("expected exported HTML to hide KaTeX HTML spans without KaTeX CSS")
 	}
 }
 

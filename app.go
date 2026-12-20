@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/FurqanSoftware/goldmark-katex"
 	"github.com/microcosm-cc/bluemonday"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"github.com/yuin/goldmark"
@@ -388,6 +390,16 @@ const exportHTMLTemplate = `<!doctype html>
     background: rgba(234, 213, 167, 0.35);
     border-radius: 0.5rem;
   }
+
+  /* Exported files ship no KaTeX CSS or fonts; fall back to native MathML. */
+  .katex-display {
+    margin: 1em 0;
+    text-align: center;
+  }
+
+  .katex-html {
+    display: none;
+  }
 </style>
 <script defer src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
 <script>
@@ -504,7 +516,43 @@ func (a *App) SetFile(path string) PreviewPayload {
 	return payload
 }
 
+// findVaultOrWorkspaceRoot walks up the directory tree looking for an Obsidian vault
+// (marked by a .obsidian directory) or a Git workspace (marked by a .git directory).
+func findVaultOrWorkspaceRoot(startDir string) string {
+	curr := filepath.Clean(startDir)
+	// First pass: look specifically for Obsidian vault root (.obsidian)
+	for {
+		if fi, err := os.Stat(filepath.Join(curr, ".obsidian")); err == nil && fi.IsDir() {
+			return curr
+		}
+		parent := filepath.Dir(curr)
+		if parent == curr {
+			break
+		}
+		curr = parent
+	}
+
+	// Second pass: fallback to Git workspace root (.git)
+	curr = filepath.Clean(startDir)
+	for {
+		if _, err := os.Stat(filepath.Join(curr, ".git")); err == nil {
+			return curr
+		}
+		parent := filepath.Dir(curr)
+		if parent == curr {
+			break
+		}
+		curr = parent
+	}
+
+	return ""
+}
+
 // ResolveWikiLink resolves a wiki link href to an absolute .md file path.
+// It complies with Obsidian's link resolution rules:
+// 1. Path relative to current file's directory.
+// 2. Vault/workspace-relative path (e.g. [[20_Library/理论/分布式认知]]).
+// 3. Bare-title / shortest-path lookup across the vault (e.g. [[分布式认知]]).
 // Returns empty string if the target file does not exist or is not a Markdown file.
 func (a *App) ResolveWikiLink(href string) string {
 	href = strings.TrimSpace(href)
@@ -534,17 +582,73 @@ func (a *App) ResolveWikiLink(href string) string {
 		return ""
 	}
 
-	candidate := filepath.Join(filepath.Dir(current), decoded)
-	absPath, err := filepath.Abs(candidate)
-	if err != nil {
-		return ""
+	currentDir := filepath.Dir(current)
+
+	// Attempt 1: Relative to current file's directory
+	candidate := filepath.Join(currentDir, decoded)
+	if absPath, err := filepath.Abs(candidate); err == nil {
+		if err := validateMarkdownFile(absPath); err == nil {
+			return absPath
+		}
 	}
 
-	if err := validateMarkdownFile(absPath); err != nil {
-		return ""
+	// Attempt 2: Vault/workspace-relative resolution (Obsidian vault root)
+	root := findVaultOrWorkspaceRoot(currentDir)
+	if root != "" {
+		// 2a. Direct vault-relative path: e.g. [[20_Library/理论/分布式认知]]
+		vaultCandidate := filepath.Join(root, decoded)
+		if absPath, err := filepath.Abs(vaultCandidate); err == nil {
+			if err := validateMarkdownFile(absPath); err == nil {
+				return absPath
+			}
+		}
+
+		// 2b. Bare file name / shortest-path search across vault (e.g. [[分布式认知]])
+		targetBase := filepath.Base(decoded)
+		var foundPath string
+		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if d.IsDir() {
+				name := d.Name()
+				if strings.HasPrefix(name, ".") || name == "node_modules" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+
+			if strings.EqualFold(d.Name(), targetBase) {
+				cleanRel, relErr := filepath.Rel(root, path)
+				if relErr == nil {
+					cleanRelSlash := filepath.ToSlash(cleanRel)
+					decodedSlash := filepath.ToSlash(decoded)
+					// If decoded contained directory components (e.g. "理论/分布式认知.md"),
+					// ensure the found path ends with those components.
+					if strings.HasSuffix(strings.ToLower(cleanRelSlash), strings.ToLower(decodedSlash)) {
+						foundPath = path
+						return fs.SkipAll
+					}
+				}
+				// If decoded was a bare filename with no directory components, match directly.
+				if filepath.Base(decoded) == decoded {
+					foundPath = path
+					return fs.SkipAll
+				}
+			}
+			return nil
+		})
+
+		if foundPath != "" {
+			if absPath, err := filepath.Abs(foundPath); err == nil {
+				if err := validateMarkdownFile(absPath); err == nil {
+					return absPath
+				}
+			}
+		}
 	}
 
-	return absPath
+	return ""
 }
 
 // SetTheme updates the active preview theme and notifies the frontend.
@@ -842,10 +946,24 @@ func errorPayload(filePath, message string) PreviewPayload {
 
 func newRenderer() goldmark.Markdown {
 	return goldmark.New(
-		goldmark.WithExtensions(extension.GFM, extension.Footnote, &wikilink.Extender{}),
+		goldmark.WithExtensions(extension.GFM, extension.Footnote, &wikilink.Extender{}, &katex.Extender{}),
 		goldmark.WithParserOptions(parser.WithAutoHeadingID()),
 		goldmark.WithRendererOptions(gfmhtml.WithXHTML()),
 	)
+}
+
+// KaTeX renders math as nested spans with metric styles, a MathML tree, and
+// inline SVG for radicals. Allow exactly that vocabulary so sanitized output
+// keeps the rendered formula intact.
+var katexClassPolicy = regexp.MustCompile(`^[A-Za-z0-9 _.-]+$`)
+
+var katexStylePolicy = regexp.MustCompile(`^-?[0-9.]+(em|%)?$`)
+
+var katexMathMLElements = []string{
+	"math", "semantics", "annotation", "mrow", "mi", "mo", "mn", "mtext",
+	"mspace", "msup", "msub", "msubsup", "mfrac", "msqrt", "mroot",
+	"mstyle", "merror", "mpadded", "mphantom", "menclose",
+	"mover", "munder", "munderover", "mtable", "mtr", "mtd",
 }
 
 func markdownPolicy() *bluemonday.Policy {
@@ -857,5 +975,31 @@ func markdownPolicy() *bluemonday.Policy {
 	policy.AllowAttrs("id").Matching(footnoteIDPolicy).OnElements("sup", "li")
 	policy.AllowAttrs("class").Matching(footnoteClassPolicy).OnElements("a", "div")
 	policy.AllowAttrs("role").Matching(footnoteRolePolicy).OnElements("a", "div")
+
+	// KaTeX span soup: classes, metric inline styles, aria-hidden.
+	policy.AllowAttrs("class").Matching(katexClassPolicy).OnElements("span")
+	policy.AllowAttrs("aria-hidden").Matching(regexp.MustCompile(`^true$`)).OnElements("span")
+	policy.AllowStyles("top", "height", "width", "min-width",
+		"margin-left", "margin-right", "padding-left", "padding-right",
+		"vertical-align").Matching(katexStylePolicy).OnElements("span")
+
+	// MathML tree inside .katex-mathml.
+	policy.AllowElements(katexMathMLElements...)
+	policy.AllowAttrs("xmlns").Matching(regexp.MustCompile(`^http://www\.w3\.org/1998/Math/MathML$`)).OnElements("math")
+	policy.AllowAttrs("display").Matching(regexp.MustCompile(`^(block|inline)$`)).OnElements("math")
+	policy.AllowAttrs("encoding").Matching(regexp.MustCompile(`^application/x-tex$`)).OnElements("annotation")
+	policy.AllowAttrs("stretchy", "separator", "accent").Matching(regexp.MustCompile(`^(true|false)$`)).OnElements("mo", "mover", "munder", "munderover")
+	policy.AllowAttrs("lspace", "rspace", "width", "depth", "height").Matching(katexStylePolicy).OnElements("mspace", "mpadded")
+	policy.AllowAttrs("notation").Matching(regexp.MustCompile(`^[a-z ]+$`)).OnElements("menclose")
+	policy.AllowAttrs("mathvariant").Matching(regexp.MustCompile(`^[a-z-]+$`)).OnElements("mi", "mstyle")
+	policy.AllowAttrs("columnalign").Matching(regexp.MustCompile(`^[a-z ]+$`)).OnElements("mtable", "mtr", "mtd")
+
+	// Inline SVG used for radicals and stretchy delimiters.
+	policy.AllowElements("svg", "path")
+	policy.AllowAttrs("xmlns").Matching(regexp.MustCompile(`^http://www\.w3\.org/2000/svg$`)).OnElements("svg")
+	policy.AllowAttrs("width", "height").Matching(regexp.MustCompile(`^[0-9.]+em$`)).OnElements("svg")
+	policy.AllowAttrs("viewBox").Matching(regexp.MustCompile(`^[0-9. ]+$`)).OnElements("svg")
+	policy.AllowAttrs("preserveAspectRatio").Matching(regexp.MustCompile(`^[A-Za-z ]+$`)).OnElements("svg")
+	policy.AllowAttrs("d").Matching(regexp.MustCompile(`^[MmLlHhVvCcSsZz0-9.,\s-]+$`)).OnElements("path")
 	return policy
 }
