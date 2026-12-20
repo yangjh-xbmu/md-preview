@@ -9,7 +9,9 @@
   --pale: #e1edf2;
   --red: #a43628;
   --removed: #fce3db;
-  --added: #d7eaf4;
+  --added: #dafbe1;
+  --insert: #146c36;
+  --marker: #0969da;
   --primary: #205b74;
 }
 .theme-shell-github-sepia .review-shell {
@@ -30,7 +32,9 @@
   --pale: #293e4b;
   --red: #ffbdb2;
   --removed: #582e2b;
-  --added: #244b64;
+  --added: #183d2c;
+  --insert: #8fe5ae;
+  --marker: #69afff;
   --primary: #286785;
 }
 .review-shell .review-primary {
@@ -78,7 +82,7 @@
 .review-shell .review-edit {
   border-radius: 3px;
   padding: 2px;
-  color: var(--accent);
+  color: var(--insert);
   background: var(--added);
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -167,6 +171,44 @@
   margin: 12px 0 22px;
 }
 
+.review-reading { position: relative; }
+.review-gutter {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.review-marker {
+  position: absolute;
+  width: 20px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+.review-marker::before {
+  content: "";
+  position: absolute;
+  inset: 0 8px 0 9px;
+  border-radius: 2px;
+  background: var(--marker);
+}
+.review-marker:is(:hover, :focus-visible, [aria-expanded=true])::before {
+  inset-inline: 7px;
+}
+.review-marker:focus-visible { outline: 2px solid var(--marker); }
+.review-detail {
+  margin-block: 8px 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 14px/1.6 monospace;
+}
+.review-notice { display: flow-root; }
+@media print {
+  .review-gutter, .review-detail, .review-reading del.review-edit { display: none; }
+  .review-reading ins.review-edit { all: unset; }
+}
 .review-indicator {
   float: right;
   display: inline-flex;

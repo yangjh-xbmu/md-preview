@@ -74,7 +74,7 @@ func TestReviewOnlyConfirmsShownSnapshot(t *testing.T) {
 		t.Fatal(p.Review)
 	}
 	sources, err := a.ReviewSources(p.Review.Epoch)
-	if err != nil || len(sources) != 2 || sources[0] != "A" || sources[1] != "C\n" {
+	if err != nil || sources.Token != "" || sources.Baseline != "A" || sources.Shown != "C\n" || len(sources.ShownBlocks) != 1 {
 		t.Fatal(sources, err)
 	}
 	if _, err := a.ReviewSources("other"); err == nil {

@@ -85,6 +85,31 @@ export async function localReview(page, evidence, binary) {
         await page.waitForFunction(label => document.querySelector('.review-indicator')?.textContent === label, step.button);
       } else await page.waitForFunction(label => window.items?.[label]?.enabled, step.button);
       assert.equal(await page.locator('.review-toolbar,.review-rail,.md-floating-menu,.review-shell footer').count(), 0);
+      assert.equal(await page.locator('.md-preview-toc .review-indicator').count(), 0);
+      const markers = page.locator('.review-marker');
+      if (step.button.endsWith('处变更')) {
+        assert.equal(await markers.count(), parseInt(step.button), name);
+      } else if (step.button === '暂无变更' || step.button === '基线已清除') {
+        assert.equal(await markers.count(), 0, name);
+      }
+      if (name === 'reading') {
+        const edits = page.locator('.review-reading del.review-edit');
+        assert.equal(await page.locator('.md-preview-toc h2').innerText(), '目录');
+        await markers.first().click();
+        assert.deepEqual(await edits.allTextContents(), ['120']);
+        await markers.nth(1).focus();
+        await page.keyboard.press('Enter');
+        assert.ok((await edits.allTextContents()).join('').includes('问卷调查'));
+        await page.screenshot({ path: join(evidence, 'review-expanded.png') });
+        await markers.first().click();
+        assert.equal(await markers.nth(1).getAttribute('aria-expanded'), 'true');
+        await markers.nth(1).click();
+        await markers.last().click();
+        assert.deepEqual(await edits.allTextContents(), ['3']);
+        await markers.last().click();
+        assert.equal(await edits.count(), 0);
+        assert.equal(await page.evaluate(() => window.items['阅读'].checked), true);
+      }
       for (const text of step.text || []) {
         await page
           .getByText(text, { exact: !text.startsWith('第 ') })
@@ -104,6 +129,16 @@ export async function localReview(page, evidence, binary) {
         const elapsed = Math.ceil(performance.now() - started);
         console.log('Watch to UI', name, elapsed, 'ms');
         assert.ok(elapsed <= 3000, name + ' exceeded 3s from save to UI');
+      }
+      if (name === 'save1') {
+        await markers.first().click();
+        assert.equal(await page.locator('.review-reading del.review-edit').innerText(), '120');
+      }
+      if (name === 'save2') {
+        assert.equal(await page.locator('.review-reading del.review-edit').count(), 0);
+        await markers.last().click();
+        assert.match(await page.locator('.review-reading ins.review-edit').innerText(), /临时段落/);
+        assert.equal(await page.getByText('临时段落。', { exact: true }).count(), 1);
       }
       if (name === 'source') assert.ok(await page.evaluate(() => window.items['源码'].checked));
       if (name === 'layout') assert.ok(await page.evaluate(() => window.items['排版'].checked));

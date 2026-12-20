@@ -11,7 +11,7 @@ export async function reviewBrowser(page, evidence) {
   });
   await page.evaluate((pair) => {
     const app = window.previewService;
-    app.ReviewSources = async () => [pair.baseline, pair.shown];
+    app.ReviewSources = async () => ({ ...pair, token: '' });
     app.BeginReview = async () => pair;
     app.EndReview = async (token) => {
       window.ended = token;
@@ -157,6 +157,40 @@ export async function reviewBrowser(page, evidence) {
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => window.ended), pair.token);
   assert.equal(await page.locator('.review-workspace section').evaluate((node) => node === document.activeElement), true);
+  // Exercise the list gutter with real Goldmark source ranges, including
+  // indentation and numbering that differ from the paragraph above it.
+  await page.evaluate(pair => {
+    const sample = {};
+    for (const key of ['baseline', 'shown']) {
+      sample[key] = pair[key].split('\n').slice(0, 6).join('\n');
+      sample[key + 'Blocks'] = pair[key + 'Blocks'].slice(0, 3).map(b => ({
+        ...b, html: b.html.replace('<ul>', '<ol>').replace('</ul>', '</ol>'),
+      }));
+    }
+    window.previewService.ReviewSources = async () => sample;
+    window.updatePreview({
+      sequence: 200, filePath: '/list.md', version: 'list',
+      html: sample.shownBlocks.map(b => b.html).join(''),
+      review: { epoch: 'list', pending: true },
+    });
+  }, pair);
+  const markers = page.locator('.review-marker');
+  await markers.nth(2).waitFor();
+  assert.equal(await markers.count(), 3);
+  await markers.nth(1).click();
+  await markers.nth(2).click();
+  assert.equal(await page.locator('strong del').innerText(), '120');
+  assert.equal(await page.locator('ol li del').innerText(), '问卷');
+  assert.equal(await page.locator('ol li ins').innerText(), '观察');
+  const boxes = await markers.evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().toJSON()));
+  const item = await page.locator('ol li').last().boundingBox();
+  assert.equal(await page.locator('ol li').last().evaluate(li => getComputedStyle(li).listStyleType), 'decimal');
+  assert.equal(boxes[1].left, boxes[2].left);
+  assert.ok(boxes[2].right <= item.x - 16);
+  assert.ok(Math.abs(boxes[2].top - item.y) < 1);
+  await page.screenshot({ path: join(evidence, 'review-list-markers.png') });
+  await markers.nth(2).click();
+  assert.equal(await page.locator('ol li').last().innerText(), '观察');
   assert.equal(await page.evaluate(() => window.evil), undefined);
   assert.deepEqual(requests, []);
   console.log(

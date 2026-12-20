@@ -11,7 +11,7 @@ import {
 } from "../bindings/github.com/yangjh-xbmu/md-preview/app";
 import type * as main from "../bindings/github.com/yangjh-xbmu/md-preview/models";
 import { buildReviewDiff, type ReviewChange } from "./reviewDiff";
-import { renderDocument } from "./reviewRender";
+import { mountReadingMarkers, renderDocument } from "./reviewRender";
 import { renderMermaidBlocks, type PreviewTheme } from "./mermaid";
 import "./review.css";
 
@@ -48,6 +48,7 @@ export default function Review({
 	const [chapter, setChapter] = useState(0);
 	const content = useRef<HTMLDivElement>(null);
 	const reading = useRef<HTMLElement>(null);
+	const gutter = useRef<HTMLDivElement>(null);
 	const confirm = useRef<HTMLDialogElement>(null);
 	const scroll = useRef<number>();
 	const running = useRef(false);
@@ -61,19 +62,22 @@ export default function Review({
 	useEffect(() => {
 		if (busy || comparing || !status.pending || status.error) return;
 		let live = true;
+		let cleanup: (() => void) | undefined;
 		setCount(undefined);
 		ReviewSources(status.epoch)
-			.then(([baseline, shown]) => {
-				if (live)
-					setCount(
-						buildReviewDiff({ baseline, shown, token: "", baselineHeadings: [], shownHeadings: [] }).length,
-					);
+			.then((pair) => {
+				const body = reading.current?.querySelector<HTMLElement>(".markdown-body");
+				if (!live || !body || !gutter.current) return;
+				const edits = buildReviewDiff(pair);
+				cleanup = mountReadingMarkers(body, gutter.current, pair, edits);
+				setCount(edits.length);
 			})
 			.catch(() => {
-				if (live) setCount(undefined);
+				if (live) setError("无法定位页边变更，请从审阅菜单打开修订。");
 			});
 		return () => {
 			live = false;
+			cleanup?.();
 		};
 	}, [busy, comparing, status.epoch, status.revision, status.pending, status.error, version]);
 
@@ -231,9 +235,11 @@ export default function Review({
 	return (
 		<div className="review-shell" data-reviewing={comparing} data-split={split}>
 			{error && !confirm.current?.open && <div className="review-warning" role="alert">{error}</div>}
+			{!split && <div className={updated || status.cleared ? "review-notice" : "sr-only"}>{indicator}</div>}
 			<div className={"review-workspace md-preview-content-layout" + (showOutline ? "" : " is-single-column")}>
-				<section className="md-preview-panel md-preview-main-panel" hidden={comparing} ref={reading} tabIndex={-1}>
+				<section className="md-preview-panel md-preview-main-panel review-reading" hidden={comparing} ref={reading} tabIndex={-1}>
 					{children}
+					<div ref={gutter} className="review-gutter" />
 				</section>
 				{session && (
 					<section className={"md-preview-panel md-preview-main-panel " + (split ? "review-spread" : "review-paper")}>
@@ -244,9 +250,9 @@ export default function Review({
 						<div className={"markdown-body theme-" + theme} ref={content} tabIndex={-1} />
 					</section>
 				)}
-				{showOutline ? (
+				{showOutline && (
 					<aside className="md-preview-toc md-preview-panel">
-						<h2 className="mb-3 text-sm font-semibold">目录{indicator}</h2>
+						<h2 className="mb-3 text-sm font-semibold">目录</h2>
 						<nav aria-label="Table of contents">
 							<ul className="space-y-1">
 								{outline.map((h, i) => (
@@ -261,7 +267,7 @@ export default function Review({
 							</ul>
 						</nav>
 					</aside>
-				) : !split && <div className="sr-only">{indicator}</div>}
+				)}
 			</div>
 			<dialog ref={confirm} aria-label="清除基线">
 				<h2>清除本机基线？</h2>

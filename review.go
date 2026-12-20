@@ -63,15 +63,15 @@ func (a *App) observeReview(p *PreviewPayload, open bool) {
 	p.Review = &status
 }
 
-// ReviewSources lets the reading view count changes without replacing a frozen review.
-func (a *App) ReviewSources(epoch string) ([2]string, error) {
+// ReviewSources maps reading markers without issuing a review token.
+func (a *App) ReviewSources(epoch string) (ReviewPair, error) {
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
 	s := &a.review
 	if epoch == "" || epoch != s.epoch || !s.status().Pending || s.readError != "" {
-		return [2]string{}, errors.New("review unavailable")
+		return ReviewPair{}, errors.New("review unavailable")
 	}
-	return [2]string{s.base.Source, s.latest}, nil
+	return a.reviewPair(s.base.Source, s.latest, ""), nil
 }
 
 func (a *App) BeginReview(epoch string) (ReviewPair, error) {
@@ -82,10 +82,14 @@ func (a *App) BeginReview(epoch string) (ReviewPair, error) {
 		return ReviewPair{}, errors.New("review unavailable; check the current document and baseline")
 	}
 	s.shown, s.token = s.latest, rand.Text()
-	pair := ReviewPair{Baseline: s.base.Source, Shown: s.shown, Token: s.token}
+	return a.reviewPair(s.base.Source, s.shown, s.token), nil
+}
+
+func (a *App) reviewPair(baseline, shown, token string) ReviewPair {
+	pair := ReviewPair{Baseline: baseline, Shown: shown, Token: token}
 	pair.BaselineHeadings, pair.BaselineBlocks = a.reviewDocument(pair.Baseline)
 	pair.ShownHeadings, pair.ShownBlocks = a.reviewDocument(pair.Shown)
-	return pair, nil
+	return pair
 }
 
 func (a *App) MarkReviewed(token string) (ReviewStatus, error) {
