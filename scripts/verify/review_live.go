@@ -16,9 +16,6 @@ import (
 // the OS kept the user's application in front when Wails started.
 func monitorFocus(tmp, dir string, run func(func(string) error) error) error {
 	bin := filepath.Join(tmp, "monitor")
-	if err := runIn(".", dir, "swift", "swiftc", "scripts/verify/focus.swift", "-o", bin); err != nil {
-		return err
-	}
 	marker := filepath.Join(tmp, "phase")
 	phase := func(label string) error {
 		if err := os.WriteFile(marker+".next", []byte(label), 0600); err != nil {
