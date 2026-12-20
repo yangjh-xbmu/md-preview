@@ -10,6 +10,7 @@ description: 验证 md-preview 的构建、Go 行为、macOS 主题选中状态�
 * 日常用 `go run ./scripts/verify`。L0 后使用 Chromium Headless Shell 和模拟 Wails 接口，检查 `headless.log`、`ui-*.yaml` 和 `ui-*.png`。缺少浏览器时按开发说明处理，禁止切换有窗口浏览器。
 * 只运行构建、键盘和 Go 检查用 `go run ./scripts/verify -offline`。回放已有原生证据用 `go run ./scripts/verify -replay DIR`，要求主题、Wiki 和审阅证据齐全，只证明该目录的历史证据符合检查条件。
 * 原生验收只在操作员已标记的专用 macOS 测试桌面运行 `go run ./scripts/verify -require-desktop`。要求三层 PASS 且退出码为 0。禁止自行设置隔离标记、在共享桌面启动 Wails、抢焦点或借用用户窗口。缺少隔离环境时明确报告原生未验。
+* 同架构 macOS 虚拟机可分两段执行。在宿主运行 `go run ./scripts/verify -pack-desktop`，将输出的 Bundle 交给已由操作员标记的隔离机。仅在来宾机运行 `./verify -require-desktop -prepared`。分别留存 L0 和 L1、L2 证据，隔离与权限要求同上。
 * 调试验收门用 `go test ./scripts/verify -v`。修改样本时同步检查反例仍能失败。
 
 读取 Evidence 目录中的构建与测试日志。仅原生验收或回放时核对以下桌面证据。对照 before.json、click.json、after.json 和两张 PNG，确认同一个窗口从 Wiki-Demo.md 切换到 README.md。首次读取可能只有窗口外壳。点击结果未确认时先回读，避免重复触发。

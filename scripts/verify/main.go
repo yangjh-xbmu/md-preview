@@ -14,8 +14,16 @@ func main() {
 	required := flag.Bool("require-desktop", false, "run native Wails/CUA checks on an isolated desktop only")
 	offline := flag.Bool("offline", false, "run build and unit checks without a browser")
 	replay := flag.String("replay", "", "validate saved native evidence only, without launching an app")
+	pack := flag.Bool("pack-desktop", false, "build an offline macOS desktop test bundle without launching it")
+	prepared := flag.Bool("prepared", false, "with -require-desktop, run the adjacent prebuilt bundle on the isolated Mac")
 	flag.Parse()
-	if flag.NArg() != 0 || (*required && *offline) || (*replay != "" && (*required || *offline)) {
+	modes := 0
+	for _, enabled := range []bool{*pack, *offline, *required, *replay != ""} {
+		if enabled {
+			modes++
+		}
+	}
+	if modes > 1 || (*prepared && !*required) || flag.NArg() != 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -33,7 +41,17 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Println("Evidence:", dir)
-	if err := verify(dir, *offline, *required); err != nil {
+	switch {
+	case *prepared:
+		err = runPrepared(dir)
+	case *pack:
+		if err = verify(dir, true, false); err == nil {
+			err = packageDesktop(dir)
+		}
+	default:
+		err = verify(dir, *offline, *required)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "FAIL", err)
 		os.Exit(1)
 	}
@@ -71,8 +89,10 @@ func runIn(work, dir, name, program string, args ...string) error {
 }
 
 func verify(dir string, offline, required bool) error {
-	if required && os.Getenv("MD_PREVIEW_ISOLATED_DESKTOP") != "1" {
-		return fmt.Errorf("native Wails may activate its window; -require-desktop needs MD_PREVIEW_ISOLATED_DESKTOP=1 on a dedicated test desktop")
+	if required {
+		if err := requireIsolation(); err != nil {
+			return err
+		}
 	}
 	// Go embeds the Vite output, which is absent in a fresh checkout.
 	if err := run(dir, "frontend", "npm", "--prefix", "frontend", "run", "build"); err != nil {
@@ -108,14 +128,32 @@ func verify(dir string, offline, required bool) error {
 		fmt.Println("SKIP native L1/L2: no desktop app or CUA started")
 		return nil
 	}
-	reason, err := unavailable()
+	return nativeChecks(dir, false)
+}
+
+func requireIsolation() error {
+	if os.Getenv("MD_PREVIEW_ISOLATED_DESKTOP") != "1" {
+		return fmt.Errorf("native Wails may activate its window; -require-desktop needs MD_PREVIEW_ISOLATED_DESKTOP=1 on a dedicated test desktop")
+	}
+	return nil
+}
+
+func runPrepared(dir string) error {
+	if err := requireIsolation(); err != nil {
+		return err
+	}
+	return nativeChecks(dir, true)
+}
+
+func nativeChecks(dir string, prepared bool) error {
+	reason, err := unavailable(prepared)
 	if err != nil {
 		return err
 	}
 	if reason != "" {
 		return fmt.Errorf("desktop required: %s", reason)
 	}
-	if err := desktop(dir); err != nil {
+	if err := desktop(dir, prepared); err != nil {
 		return fmt.Errorf("L1: %w", err)
 	}
 	fmt.Println("PASS L1: desktop themes, Wiki and review workflow")
@@ -126,11 +164,15 @@ func verify(dir string, offline, required bool) error {
 	return nil
 }
 
-func unavailable() (string, error) {
+func unavailable(prepared bool) (string, error) {
 	if runtime.GOOS != "darwin" {
 		return "desktop verification requires macOS", nil
 	}
-	for _, tool := range []string{"wails", "cua-driver", "swiftc"} {
+	tools := []string{"cua-driver"}
+	if !prepared {
+		tools = append(tools, "wails", "swiftc")
+	}
+	for _, tool := range tools {
 		if _, err := exec.LookPath(tool); err != nil {
 			return err.Error(), nil
 		}
