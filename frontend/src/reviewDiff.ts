@@ -42,7 +42,7 @@ function tokens(text: string) {
 	return text.match(/[\p{Script=Han}]|[\p{Script=Latin}\p{M}]+|\p{N}+|[\t ]+|[^]/gu) ?? [];
 }
 
-function inline(before: string, after: string): Part[] {
+export function inline(before: string, after: string): Part[] {
 	const whole: Part[] = [];
 	if (before) whole.push({ kind: "delete", text: before });
 	if (after) whole.push({ kind: "insert", text: after });

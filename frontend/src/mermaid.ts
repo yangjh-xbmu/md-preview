@@ -9,6 +9,7 @@ export function mermaidThemeFor(theme: PreviewTheme): "default" | "dark" {
 	return theme === "github-dark" ? "dark" : "default";
 }
 
+let diagramId = 0;
 let initializedTheme: PreviewTheme | null = null;
 
 function ensureInit(theme: PreviewTheme): void {
@@ -17,9 +18,11 @@ function ensureInit(theme: PreviewTheme): void {
 	}
 	mermaid.initialize({
 		startOnLoad: false,
+		suppressErrorRendering: true,
 		theme: mermaidThemeFor(theme),
 		securityLevel: "strict",
-		fontFamily: "ui-monospace, SFMono-Regular, SF Mono, Menlo, Monaco, Consolas, Liberation Mono, Courier New, monospace",
+		fontFamily:
+			"ui-monospace, SFMono-Regular, SF Mono, Menlo, Monaco, Consolas, Liberation Mono, Courier New, monospace",
 	});
 	initializedTheme = theme;
 }
@@ -46,7 +49,11 @@ function errorMessage(err: unknown): string {
  *
  * Per-block errors are caught and surfaced in-place so sibling blocks still render.
  */
-export async function renderMermaidBlocks(root: HTMLElement, theme: PreviewTheme): Promise<void> {
+export async function renderMermaidBlocks(
+	root: HTMLElement,
+	theme: PreviewTheme,
+	review = false,
+): Promise<void> {
 	ensureInit(theme);
 
 	const codeBlocks = Array.from(root.querySelectorAll("pre > code.language-mermaid")) as HTMLElement[];
@@ -77,7 +84,7 @@ export async function renderMermaidBlocks(root: HTMLElement, theme: PreviewTheme
 	}
 
 	await Promise.all(
-		toRender.map(async (container, index) => {
+		toRender.map(async (container) => {
 			const source = container.getAttribute("data-mermaid-source") ?? "";
 
 			container.className = "md-mermaid";
@@ -91,14 +98,24 @@ export async function renderMermaidBlocks(root: HTMLElement, theme: PreviewTheme
 				return;
 			}
 
-			const id = `md-mermaid-svg-${index}-${Date.now()}`;
+			const id = `md-mermaid-svg-${++diagramId}`;
 			try {
+				// Historical diagrams must not load resources, run directives or bind actions.
+				if (
+					review &&
+					(!/^\s*(?:graph|flowchart|sequenceDiagram)\b/.test(source) ||
+						/[<@%&\\]|\b(?:click|href|style|classDef|linkStyle|url|image|links?)\b|:\/\//i.test(source))
+				) {
+					throw new Error("审阅中仅预览静态图表");
+				}
 				const { svg } = await mermaid.render(id, source);
 				container.innerHTML = svg;
 			} catch (err) {
 				container.classList.add("md-mermaid-error");
 				container.setAttribute("role", "alert");
-				container.textContent = `Mermaid render failed: ${errorMessage(err)}`;
+				container.textContent = review
+					? `图表无法预览，以下为原文\n${source}`
+					: `Mermaid render failed: ${errorMessage(err)}`;
 			}
 		}),
 	);

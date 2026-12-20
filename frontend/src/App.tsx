@@ -48,6 +48,8 @@ import "prismjs/themes/prism.css";
 import "prismjs/plugins/line-numbers/prism-line-numbers";
 import "prismjs/plugins/line-numbers/prism-line-numbers.css";
 import "./App.css";
+import Review from "./Review";
+import type { main } from "../wailsjs/go/models";
 import FrontmatterTable from "./FrontmatterTable";
 import { isFullscreenShortcut, isQuitShortcut } from "./keyboard";
 import { renderMermaidBlocks, reinitForTheme } from "./mermaid";
@@ -59,7 +61,7 @@ type PreviewPayload = {
 	version: string;
 	renderedAt: string;
 	error?: string;
-	review?: { error?: string };
+	review?: main.ReviewStatus;
 	frontmatter?: Record<string, unknown> | null;
 };
 
@@ -382,6 +384,10 @@ function App() {
 			setMenuOpen(false);
 		};
 		const onKeyDown = (event: KeyboardEvent) => {
+			if (document.querySelector(".review-dialog[open]")) {
+				if ((event.ctrlKey || event.metaKey) && ["p", "s", "o"].includes(event.key.toLowerCase())) event.preventDefault();
+				return;
+			}
 			if (event.key === "Escape") {
 				setMenuOpen(false);
 				return;
@@ -827,6 +833,7 @@ function App() {
 					</div>
 				) : null}
 
+				{payload.review?.epoch && <Review key={payload.review.epoch} status={payload.review} theme={theme} />}
 				<div className={`md-preview-content-layout ${showToc ? "" : "is-single-column"}`}>
 					<section className="md-preview-panel md-preview-main-panel">
 						<FrontmatterTable frontmatter={frontmatterData} />
