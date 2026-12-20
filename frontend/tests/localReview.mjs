@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -33,7 +33,7 @@ export async function localReview(page, evidence, binary) {
   }
 
   const button = (name) => page.getByRole('button', { name, exact: true });
-  let previous;
+  let previous, file;
   try {
     await page.exposeFunction('reviewCall', (method, ...args) => {
       assert.ok(reviewMethods.includes(method));
@@ -45,11 +45,14 @@ export async function localReview(page, evidence, binary) {
     for (const step of steps) {
       const { action, name } = step;
       console.log('Checking', name);
+      const started = performance.now();
       if (action === 'start') {
-        await call('start', step.doc);
+        file = await call('start', step.doc);
         await page.goto('https://preview.invalid/?local');
       } else if (action === 'save') {
-        await page.evaluate((payload) => window.updatePreview(payload), await call('save', step.doc));
+        await writeFile(file + '.tmp', step.doc, { mode: 0o600 });
+        await rename(file + '.tmp', file);
+        await page.evaluate((payload) => window.updatePreview(payload), await call('waitForUpdate', step.doc));
       } else if (action === 'resize') {
         for (const width of [390, 800]) {
           await page.setViewportSize({ width, height: 780 });
@@ -82,6 +85,11 @@ export async function localReview(page, evidence, binary) {
           .filter({ visible: true })
           .first()
           .waitFor();
+      }
+      if (action === 'save') {
+        const elapsed = Math.ceil(performance.now() - started);
+        console.log('Watch to UI', name, elapsed, 'ms');
+        assert.ok(elapsed <= 3000, name + ' exceeded 3s from save to UI');
       }
       if (name === 'source') await button('源码').and(page.locator('[aria-pressed=true]')).waitFor();
       if (name === 'layout') await button('排版').and(page.locator('[aria-pressed=true]')).waitFor();

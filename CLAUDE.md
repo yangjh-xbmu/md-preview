@@ -31,7 +31,7 @@
 | CLI、Markdown、安全过滤、图片 | `main.go`、`app.go`、`local_assets.go` | L0 执行 Go 测试和 vet，覆盖参数、BOM、脚注、路径与图片白名单 | 切换文档后旧图片 ID 必须失效 |
 | 审阅差异 | `review_diff.go`、`frontend/src/reviewDiff.ts` | L0 核对 Goldmark 正文标题、源码行号、连续变化组和五次保存，查看 `review-diff.log` | 两种布局共用同一份变化列表。行级超时显式报错，词级编辑距离超过 512 时保留整组原文。|
 | 007 原生审阅 | `scripts/verify/review*.go`、`focus.swift` | 专用 macOS 桌面运行 `-require-desktop`，回放 `-replay DIR`。核对 `review/` 的窗口树、截图、操作、磁盘记录和前台切换 | 旧证据缺审阅记录时无法通过完整回放。模拟样本只验证检查逻辑，不能证明原生控件角色和键盘投递 |
-| 007 日常审阅 | `frontend/tests/localReview.mjs`、`review_bridge_test.go` | 默认命令复用原生验收的 29 步。React 通过标准输入输出调用真实 Go 审阅方法，每步核对临时讲义和磁盘基线。查看 `headless.log`、`review-*.png` 和 `review-*.yaml` | 保存时触发一次刷新，重开时重建 App 并重新加载页面。未覆盖轮询时序、进程退出、原生 WebView 和读屏播报 |
+| 007 日常审阅 | `frontend/tests/localReview.mjs`、`review_bridge_test.go` | 复用原生验收的 29 步，每步核对临时讲义和磁盘基线。Node 原子替换文件后等待 Go 每秒轮询，测试桥将匹配的事件交给 React。每次保存到目标界面可见须在 3 秒内，耗时见 `headless.log` 的 `Watch to UI`，关键状态见 `review-*.png` 和 `review-*.yaml` | 重开时重建 App 并重新加载页面。未覆盖原生事件传输、进程退出、原生 WebView 和读屏播报 |
 | 审阅排版 | `frontend/tests/reviewBrowser.mjs` | 用 Go 生成的 `review-pair.json` 检查表格、代码、公式、图表和源码，检查外部请求 | 复杂排版样本使用模拟桥接 |
 | 快捷键、数学公式、Wiki 解析 | `keyboard.ts`、`app.go` | L0 编译并执行键盘测试，运行 KaTeX、MathML 和模拟库解析测试 | 真实 MyNotes 样本依赖特定 Windows 路径，缺失会跳过，见 tests.log |
 | 构建、Mermaid、导出 | `frontend/src`、`ExportHTML` | L0 运行 TypeScript、Vite 及现有导出测试 | 图表外观、打印对话框需专项实测 |

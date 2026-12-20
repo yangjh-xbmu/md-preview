@@ -150,7 +150,9 @@ node frontend/node_modules/playwright-core/cli.js install --only-shell chromium
 go run ./scripts/verify
 ```
 
-默认检查使用构建后的 React 页面和模拟 Wails 接口，验证主题选择及 Wiki 导航，不打开桌面窗口。只跑构建和基础测试可用 `go run ./scripts/verify -offline`。用 `go run ./scripts/verify -replay DIR` 可离线复核历史桌面证据。原生桌面验收需专用测试环境，详见 [开发说明](CLAUDE.md#验证命令)。
+默认检查不打开桌面窗口。主题选择和 Wiki 导航使用模拟接口。文档审阅使用真实临时文件和 Go 轮询，检查外部保存后 3 秒内页面是否更新，以及标记已阅时是否保留尚未展示的变化。测试桥模拟 Wails 事件传输。
+
+只跑构建和基础测试可用 `go run ./scripts/verify -offline`。用 `go run ./scripts/verify -replay DIR` 可离线复核历史桌面证据。原生桌面验收需专用测试环境，详见 [开发说明](CLAUDE.md#验证命令)。
 
 构建产物位于 `build/bin/`。开发细节与浏览器回归命令见 [CLAUDE.md](CLAUDE.md)。推送 `vX.Y.Z` 格式的标签会触发三平台构建，并将四个发布包上传到 GitHub Releases。
 

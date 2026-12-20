@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // A test-only substitute for Wails transport. Paths never come from the page.
@@ -18,6 +20,9 @@ func TestReviewBridge(t *testing.T) {
 	cfg := filepath.Join(dir, "review")
 	in, out := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
 	var app *App
+	var updates <-chan PreviewPayload
+	stop := func() {}
+	defer func() { stop() }()
 	failNext := false
 	for {
 		var q struct{ Method, Arg, Revision string }
@@ -33,15 +38,26 @@ func TestReviewBridge(t *testing.T) {
 		}
 		switch q.Method {
 		case "start":
+			stop()
 			if app == nil {
 				saveNote(t, file, q.Arg)
 			}
 			app = reviewApp(t, cfg, file)
-		case "save":
-			saveNote(t, file, q.Arg)
-			app.refresh("", func(p PreviewPayload) { value = p })
-			if value == nil {
-				t.Fatal("save did not publish a change")
+			updates, stop = watchReview(t.Context(), app)
+			value = file
+		case "waitForUpdate":
+			timeout := time.After(3 * time.Second)
+			for value == nil {
+				select {
+				case p, ok := <-updates:
+					if !ok {
+						value = map[string]string{"failure": "watcher stopped before update"}
+					} else if p.source == q.Arg {
+						value = p
+					}
+				case <-timeout:
+					value = map[string]string{"failure": "no matching watcher event within 3s"}
+				}
 			}
 		case "disk":
 			doc, err := os.ReadFile(file)
@@ -87,6 +103,26 @@ func TestReviewBridge(t *testing.T) {
 		}
 		if err = out.Encode(value); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func watchReview(parent context.Context, app *App) (<-chan PreviewPayload, func()) {
+	ctx, cancel := context.WithCancel(parent)
+	updates := make(chan PreviewPayload, 8)
+	app.cfg.Watch = true
+	go func() {
+		defer close(updates)
+		app.watchForChanges(ctx, func(p PreviewPayload) {
+			select {
+			case updates <- p:
+			case <-ctx.Done():
+			}
+		})
+	}()
+	return updates, func() {
+		cancel()
+		for range updates {
 		}
 	}
 }
