@@ -156,6 +156,7 @@ func newDesktopApp(app *App, userDataDir string) *application.App {
 		Title: "md-preview", Width: 1280, Height: 840, URL: "/", EnableFileDrop: true,
 		BackgroundColour: application.NewRGB(14, 17, 22),
 	})
+	app.installMenu()
 	start := sync.OnceFunc(func() { app.startup(desktop.Context()) })
 	app.window.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) { start() })
 	app.window.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {

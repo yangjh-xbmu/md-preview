@@ -4,11 +4,36 @@ import (
 	"bytes"
 	"encoding/json"
 	"image"
+	"image/color"
+	"image/draw"
 	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func themePNG(t *testing.T, label string) []byte {
+	t.Helper()
+	colors := map[string]color.RGBA{"Light": {255, 255, 255, 255}, "Dark": {13, 17, 23, 255}, "Sepia": {247, 239, 221, 255}}
+	img := image.NewRGBA(image.Rect(0, 0, 4, 3))
+	draw.Draw(img, img.Bounds(), image.NewUniform(colors[label]), image.Point{}, draw.Src)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestStaleThemePixels(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "theme-Dark.png")
+	if err := os.WriteFile(path, themePNG(t, "Light"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := snapshot{Valid: true, Width: 4, Height: 3}
+	if s.checkImage(path) == nil {
+		t.Fatal("accepted unchanged light page for Dark")
+	}
+}
 
 func TestThemeSelection(t *testing.T) {
 	for _, tc := range []struct {
@@ -89,7 +114,9 @@ func TestEvidence(t *testing.T) {
 				if err = os.WriteFile(filepath.Join(dir, "theme-"+selected+".json"), raw, 0600); err != nil {
 					t.Fatal(err)
 				}
-				files = append(files, "theme-"+selected+".png")
+				if err := os.WriteFile(filepath.Join(dir, "theme-"+selected+".png"), themePNG(t, selected), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			for _, file := range files {
 				if err := os.WriteFile(filepath.Join(dir, file), screenshot.Bytes(), 0600); err != nil {

@@ -94,5 +94,13 @@ func TestReviewRenderedPair(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "review-pair.json"), data, 0600); err != nil {
 			t.Fatal(err)
 		}
+		list := a.reviewPair("## 样本\n\n1. 甲 120 人\n2. 乙 60 人\n", "## 样本\n\n1. 甲 150 人\n2. 乙 90 人\n", "")
+		data, err = json.Marshal(list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "review-list.json"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

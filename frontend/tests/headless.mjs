@@ -9,6 +9,7 @@ const { chromium } = await import('playwright-core');
 const evidence = process.argv[2];
 const browser = await chromium.launch({ headless: true });
 try {
+  const { command } = await import("./menu.mjs");
   const { localReview, reviewMethods } = await import("./localReview.mjs");
   const page = await browser.newPage({ reducedMotion: 'reduce', serviceWorkers: 'block' });
   page.setDefaultTimeout(5000);
@@ -25,13 +26,23 @@ try {
           if (!name.startsWith("main.App.")) throw Error(name);
           return window.previewService[name.slice(9)](...args);
         }};
+        window.items = {};
+        window.commands = new Set();
         export const Events = {
+          async Emit(name, data) {
+            if (name !== "menu-state") throw Error(name);
+            Object.assign(window.items, JSON.parse(data).items);
+          },
           On(name, callback) {
+            if (name === "menu-command") {
+              window.commands.add(callback);
+              return () => window.commands.delete(callback);
+            }
             if (name === "markdown-updated") window.updatePreview = data => callback({ data });
             return () => {};
           }, Off() {}
         };
-        export const Window = { IsFullscreen: async () => false };
+        export const Window = { SetTitle: async title => {window.nativeTitle=title} };
         export const Application = {}, Browser = {}, Clipboard = {};
       `,
     });
@@ -76,29 +87,34 @@ try {
     }
   }, reviewMethods);
   await page.goto('https://preview.invalid/');
-  const menu = page.getByRole('button', { name: 'Menu', exact: true });
+
   const heading = name => page.getByRole('heading', { name, exact: true }).waitFor();
   const capture = name => page.screenshot({ path: join(evidence, name + '.png'), animations: 'disabled' });
   await heading('Wiki 演示');
   assert.ok(await page.evaluate(() =>
     !!document.elementFromPoint(100, 100)?.closest('[data-file-drop-target]')
   ), 'Wails must accept file drops on the document');
-  await menu.click();
-  for (const name of ['Dark', 'Sepia', 'Light']) {
-    await page.getByRole('menuitemradio', { name, exact: true }).click();
-    await page.getByRole('menu').waitFor({ state: 'hidden' });
-    await menu.click();
-    const choices = page.getByRole('menuitemradio');
-    assert.equal(await choices.count(), 3);
-    const selected = page.getByRole('menuitemradio', { checked: true });
-    assert.deepEqual(await selected.allTextContents(), [name]);
-    assert.equal(await page.getByRole('menuitemradio', { checked: false }).count(), 2);
+  assert.equal(await page.locator('.md-floating-menu, [role=menu]').count(), 0);
+  await page.evaluate(() => Object.defineProperty(navigator,'platform',{value:'MacIntel', configurable:true}));
+  await page.keyboard.press('Control+t');
+  await page.locator('.md-preview-toc').waitFor({state:'hidden'});
+  await page.keyboard.press('Control+t');
+  await page.locator('.md-preview-toc').waitFor();
+  await page.keyboard.press('Meta+t');
+  await page.evaluate(() => Object.defineProperty(navigator,'platform',{value:'Win32'}));
+  await page.keyboard.press('Control+t');
+  assert.equal(await page.locator('.md-preview-toc').count(), 1);
+  await command(page, '目录');
+  assert.equal(await page.locator('.md-preview-toc').count(), 0);
+  await command(page, '目录');
+  const themes = ['Dark', 'Sepia', 'Light'];
+  for (const name of themes) {
+    await command(page, name);
+    assert.deepEqual(await page.evaluate(names => names.filter(n => window.items[n].checked), themes), [name]);
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'github-' + name.toLowerCase());
-    await writeFile(join(evidence, 'ui-' + name + '.yaml'), await page.getByRole('menu').ariaSnapshot());
+    await writeFile(join(evidence, 'ui-' + name + '.yaml'), await page.locator('body').ariaSnapshot());
     await capture('ui-' + name);
   }
-  await page.keyboard.press('Escape');
-  await page.getByRole('menu').waitFor({ state: 'hidden' });
   await page.getByRole('link', { name: 'README', exact: true }).click();
   await heading('md-preview');
   await capture('ui-readme');

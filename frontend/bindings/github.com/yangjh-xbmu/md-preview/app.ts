@@ -100,9 +100,9 @@ export function ResolveWikiLink(href: string): $CancellablePromise<string> {
 }
 
 /**
- * ReviewSources lets the reading view count changes without replacing a frozen review.
+ * ReviewSources maps reading markers without issuing a review token.
  */
-export function ReviewSources(epoch: string): $CancellablePromise<string[]> {
+export function ReviewSources(epoch: string): $CancellablePromise<$models.ReviewPair> {
     return $Call.ByName("main.App.ReviewSources", epoch);
 }
 

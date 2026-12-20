@@ -1,3 +1,4 @@
+import { command } from "./menu.mjs";
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -10,7 +11,7 @@ export async function reviewBrowser(page, evidence) {
   });
   await page.evaluate((pair) => {
     const app = window.previewService;
-    app.ReviewSources = async () => [pair.baseline, pair.shown];
+    app.ReviewSources = async () => ({ ...pair, token: '' });
     app.BeginReview = async () => pair;
     app.EndReview = async (token) => {
       window.ended = token;
@@ -31,11 +32,11 @@ export async function reviewBrowser(page, evidence) {
     });
     window.publish(110, false);
   }, pair);
-  const button = (name) => page.getByRole('button', { name, exact: true });
-  await button('28 处变更').click();
+
+  await command(page, '修订');
   const dialog = page.locator('.review-result[data-active="true"]');
   await dialog.waitFor();
-  const next = async () => button('下一处').click();
+  const next = async () => command(page, '下一处');
   await dialog.locator('h1 ins').waitFor();
   await next();
   await dialog.locator('strong del').waitFor();
@@ -44,13 +45,13 @@ export async function reviewBrowser(page, evidence) {
   assert.equal(await dialog.locator('.review-content p').count(), 1);
   await page.evaluate(() => window.publish(111, true));
   await page.getByText('有新版本', { exact: true }).waitFor();
-  await button('对照').click();
+  await command(page, '对照');
   await page.screenshot({ path: join(evidence, 'review-compare.png') });
   assert.equal(await dialog.locator('.review-content strong').count(), 2);
-  await button('源码').click();
+  await command(page, '源码');
   assert.match(await dialog.innerText(), /\*\*120\*\*/);
-  await button('排版').click();
-  await button('修订').click();
+  await command(page, '排版');
+  await command(page, '修订');
   await next();
   await dialog.locator('ul li ins').waitFor();
   await next();
@@ -69,10 +70,10 @@ export async function reviewBrowser(page, evidence) {
   await next();
   await dialog.getByText(/排版相同/).waitFor();
   assert.equal(await dialog.locator('a').count(), 0);
-  await button('源码').click();
+  await command(page, '源码');
   assert.match(await dialog.innerText(), /invalid\/a/);
   assert.match(await dialog.innerText(), /invalid\/b/);
-  await button('排版').click();
+  await command(page, '排版');
   await next();
   await dialog.getByText(/排版相同/).waitFor();
   await next();
@@ -117,7 +118,7 @@ export async function reviewBrowser(page, evidence) {
   assert.equal(await dialog.locator('a').count(), 0);
   await next();
   assert.deepEqual(await dialog.locator('li').allTextContents(), ['丙']);
-  await button('对照').click();
+  await command(page, '对照');
   assert.deepEqual(await dialog.locator('li').allTextContents(), ['丙']);
   await next();
   assert.equal(await dialog.locator('.review-content del.review-edit').innerText(), '360');
@@ -136,26 +137,95 @@ export async function reviewBrowser(page, evidence) {
   await next();
   assert.match(await dialog.locator('.is-before').innerText(), /段首/);
   assert.match(await dialog.locator('.is-after').innerText(), /段中新句/);
-  await button('修订').click();
+  await command(page, '修订');
   assert.equal(await page.locator('.review-result p').filter({ hasText: '不变的中间行' }).count(), 1);
   await next();
   assert.equal(await page.locator('.review-workspace li').filter({ hasText: '列首' }).count(), 1);
-  await button('对照').click();
+  await command(page, '对照');
   assert.equal(await page.locator('.review-workspace li').filter({ hasText: '列首' }).count(), 2);
   assert.match(await dialog.locator('.is-before').innerText(), /列尾/);
   await next();
   assert.match(await dialog.locator('[data-selected]').innerText(), /源码/);
-  await button('源码').click();
+  await command(page, '源码');
   assert.match(await dialog.innerText(), /a\.md/);
   assert.match(await dialog.innerText(), /b\.md/);
-  await button('排版').click();
+  await command(page, '排版');
   await next();
   assert.equal(await dialog.locator('[data-selected]').innerText(), '乙');
-  assert.equal(await button('下一处').isDisabled(), true);
+  assert.equal(await page.evaluate(() => window.items['下一处'].enabled), false);
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => window.ended), pair.token);
-  assert.equal(await button('28 处变更').evaluate((node) => node === document.activeElement), true);
+  assert.equal(await page.locator('.review-workspace section').evaluate((node) => node === document.activeElement), true);
+  // Exercise the list gutter with real Goldmark source ranges, including
+  // indentation and numbering that differ from the paragraph above it.
+  await page.evaluate(pair => {
+    const sample = {};
+    for (const key of ['baseline', 'shown']) {
+      sample[key] = pair[key].split('\n').slice(0, 6).join('\n');
+      sample[key + 'Blocks'] = pair[key + 'Blocks'].slice(0, 3).map(b => ({
+        ...b, html: b.html.replace('<ul>', '<ol>').replace('</ul>', '</ol>'),
+      }));
+    }
+    window.previewService.ReviewSources = async () => sample;
+    window.updatePreview({
+      sequence: 200, filePath: '/list.md', version: 'list',
+      html: sample.shownBlocks.map(b => b.html).join(''),
+      review: { epoch: 'list', pending: true },
+    });
+  }, pair);
+  const markers = page.locator('.review-marker');
+  await markers.nth(2).waitFor();
+  assert.equal(await markers.count(), 3);
+  await markers.nth(1).click();
+  await markers.nth(2).click();
+  assert.equal(await page.locator('strong del').innerText(), '120');
+  assert.equal(await page.locator('ol li del').innerText(), '问卷');
+  assert.equal(await page.locator('ol li ins').innerText(), '观察');
+  const boxes = await markers.evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().toJSON()));
+  const item = await page.locator('ol li').last().boundingBox();
+  assert.equal(await page.locator('ol li').last().evaluate(li => getComputedStyle(li).listStyleType), 'decimal');
+  assert.equal(boxes[1].left, boxes[2].left);
+  assert.ok(boxes[2].right <= item.x - 16);
+  assert.ok(Math.abs(boxes[2].top - item.y) < 1);
+  await page.screenshot({ path: join(evidence, 'review-list-markers.png') });
+  await markers.nth(2).click();
+  assert.equal(await page.locator('ol li').last().innerText(), '观察');
+  const list = JSON.parse(await readFile(join(evidence, 'review-list.json'), 'utf8'));
+  await page.evaluate(pair => {
+    window.previewService.ReviewSources = async () => pair;
+    window.previewService.BeginReview = async () => pair;
+    window.updatePreview({
+      sequence: 201, filePath: '/sample.md', version: 'adjacent',
+      html: pair.shownBlocks.map(b => b.html).join(''),
+      review: { epoch: 'adjacent', pending: true },
+    });
+  }, list);
+  await page.getByRole('heading', { name: '样本' }).waitFor();
+  await markers.first().waitFor();
+  const widths = [];
+  for (const width of [1280, 800, 390]) {
+    await page.setViewportSize({ width, height: 700 });
+    const body = await page.locator('.review-reading .markdown-body').boundingBox();
+    const toc = await page.locator('.md-preview-toc').boundingBox();
+    widths.push(body.width);
+    assert.ok(toc.y + toc.height <= body.y || body.x + body.width <= toc.x, 'outline overlaps text');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  }
+  console.log('Reading widths', widths, 'adjacent markers', await markers.count());
+  assert.ok(widths.every(width => width >= 280), 'reading column collapsed');
+  assert.equal(await markers.count(), 2);
+  await markers.first().click();
+  await markers.last().click();
+  assert.deepEqual(await page.locator('ol li del').allTextContents(), ['120', '60']);
+  assert.deepEqual(await page.locator('ol li ins').allTextContents(), ['150', '90']);
+  await page.screenshot({ path: join(evidence, 'review-adjacent-390.png') });
+  await markers.first().click();
+  assert.deepEqual(await page.locator('ol li del').allTextContents(), ['60']);
+  await command(page, '修订');
+  await dialog.waitFor();
+  assert.deepEqual(await page.locator('.review-paper del.review-edit').allTextContents(), ['120', '60']);
+  await page.setViewportSize({ width: 1280, height: 960 });
   assert.equal(await page.evaluate(() => window.evil), undefined);
   assert.deepEqual(requests, []);
   console.log(

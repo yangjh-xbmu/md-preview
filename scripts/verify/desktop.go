@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"image/png"
 	"os"
 	"os/exec"
@@ -47,7 +48,7 @@ func (s snapshot) ready(before bool) bool {
 	}
 	if before {
 		return s.Title == "Wiki-Demo.md" && s.token("AXHeading", "Wiki 链接导航演示") != "" &&
-			s.token("AXPopUpButton", "Menu") != "" && s.token("AXLink", "README") != ""
+			s.token("AXLink", "README") != ""
 	}
 	return s.Title == "README.md" && s.token("AXHeading", "md-preview") != ""
 }
@@ -65,7 +66,29 @@ func (s snapshot) checkImage(path string) error {
 	if !s.Valid || img.Bounds().Dx() != s.Width || img.Bounds().Dy() != s.Height {
 		return fmt.Errorf("invalid screenshot frame: %s", path)
 	}
+	if name, ok := strings.CutPrefix(filepath.Base(path), "theme-"); ok && !themeVisible(img, strings.TrimSuffix(name, ".png")) {
+		return fmt.Errorf("unexpected document background: %s", path)
+	}
 	return nil
+}
+
+// Sample the upper document area, inside the panel and away from window chrome.
+func themeVisible(img image.Image, label string) bool {
+	expected, ok := map[string][3]int{"Light": {255, 255, 255}, "Dark": {13, 17, 23}, "Sepia": {247, 239, 221}}[label]
+	if !ok {
+		return false
+	}
+	near := func(v uint32, c int) bool { d := int(v>>8) - c; return d >= -9 && d <= 9 }
+	hits := 0
+	for y := 16; y < 36; y++ {
+		for x := 15; x < 55; x++ {
+			r, g, b, a := img.At(x*img.Bounds().Dx()/100, y*img.Bounds().Dy()/100).RGBA()
+			if a == 65535 && near(r, expected[0]) && near(g, expected[1]) && near(b, expected[2]) {
+				hits++
+			}
+		}
+	}
+	return hits >= 400
 }
 
 func checkEvidence(dir string) error {
@@ -191,49 +214,50 @@ func (s snapshot) selectedTheme() string {
 	return selected
 }
 
-func verifyThemes(dir string, params map[string]any, ready func(snapshot) bool) error {
-	click := func(token string) error {
-		if token == "" {
-			return errors.New("missing theme control")
+func verifyThemes(tmp, dir string, params map[string]any, ready func(snapshot) bool) error {
+	// Native menus belong to the process, outside the WebView AX tree.
+	read := func(name, want string) (string, error) {
+		var items []element
+		observed := func(s snapshot) bool {
+			if !ready(s) {
+				return false
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			data, err := exec.CommandContext(ctx, filepath.Join(tmp, "menu-reader"), fmt.Sprint(s.PID)).Output()
+			if err != nil || json.Unmarshal(data, &items) != nil {
+				return false
+			}
+			label := (snapshot{Elements: items}).selectedTheme()
+			return label != "" && (want == "" || (want == label && s.checkImage(filepath.Join(dir, name+".png")) == nil))
 		}
-		return call("click", map[string]any{"pid": params["pid"], "window_id": params["window_id"], "session": params["session"], "element_token": token, "delivery_mode": "background"}, new(json.RawMessage))
-	}
-	open := func(name string) (snapshot, error) {
-		s, err := capture(dir, name+"-closed", params, func(s snapshot) bool {
-			return ready(s) && s.token("AXStaticText", "THEME") == ""
-		})
+		s, err := capture(dir, name, params, observed)
 		if err != nil {
-			return s, err
+			return "", err
 		}
-		if err = click(s.token("AXPopUpButton", "Menu")); err != nil {
-			return s, err
+		s.Elements = append(s.Elements, items...)
+		data, err := json.Marshal(s)
+		if err != nil {
+			return "", err
 		}
-		return capture(dir, name, params, func(s snapshot) bool {
-			return ready(s) && s.token("AXStaticText", "THEME") != ""
-		})
+		return s.selectedTheme(), os.WriteFile(filepath.Join(dir, name+".json"), data, 0600)
 	}
-	menu, err := open("theme-initial")
+	initial, err := read("theme-initial", "")
 	if err != nil {
 		return err
 	}
-	start := slices.Index(themes, menu.selectedTheme())
-	if start < 0 {
-		return errors.New("theme-initial: expected exactly one checked theme menu item")
-	}
+	start := slices.Index(themes, initial)
 	for step := 1; step <= len(themes); step++ {
 		label := themes[(start+step)%len(themes)]
-		if err = click(menu.token("AXMenuItem", label)); err != nil {
+		p := map[string]any{"pid": params["pid"], "window_id": params["window_id"], "session": params["session"], "delivery_mode": "background", "path": []string{"显示", "主题", label}}
+		if err = call("invoke_menu", p, new(json.RawMessage)); err != nil {
 			return err
 		}
-		menu, err = open("theme-" + label)
-		if err != nil {
+		if _, err = read("theme-"+label, label); err != nil {
 			return err
-		}
-		if got := menu.selectedTheme(); got != label {
-			return fmt.Errorf("theme: got %q, want %q", got, label)
 		}
 	}
-	return click(menu.token("AXPopUpButton", "Menu"))
+	return nil
 }
 
 func desktop(dir string) error {
@@ -277,6 +301,9 @@ func desktop(dir string) error {
 	if err := os.WriteFile(filepath.Join(cfg, "settings.json"), []byte(`{"autoUpdateEnabled":false}`), 0600); err != nil {
 		return err
 	}
+	if err := run(dir, "menu-reader", "swiftc", "scripts/verify/menu.swift", "-o", filepath.Join(tmp, "menu-reader")); err != nil {
+		return err
+	}
 	if err := wikiDesktop(tmp, dir, home); err != nil {
 		return err
 	}
@@ -305,10 +332,10 @@ func wikiDesktop(tmp, dir, home string) error {
 		return err
 	}
 	params := map[string]any{"pid": pid, "window_id": id, "session": fmt.Sprintf("md-preview-%d", pid), "tree_format": "elements"}
-	if err := verifyThemes(dir, params, func(s snapshot) bool { return s.ready(true) }); err != nil {
+	if err := verifyThemes(tmp, dir, params, func(s snapshot) bool { return s.ready(true) }); err != nil {
 		return err
 	}
-	before, err := capture(dir, "before", params, func(s snapshot) bool { return s.ready(true) && s.token("AXMenuItem", "Light") == "" })
+	before, err := capture(dir, "before", params, func(s snapshot) bool { return s.ready(true) })
 	if err != nil {
 		return err
 	}
