@@ -10,7 +10,8 @@
 - 2026-06-22 用构建产物 md-preview.exe 打开 README.md 做 dogfood 预览，验证 Mermaid 渲染效果。
 - 2026-06-22 完成 6 项 Mermaid smoke test 代码级验证：go test 全部通过（含 3 个 Mermaid 测试）、wails build 成功、前端构建成功。逐项确认 (1) Mermaid 块 SVG 渲染 (2) Go 代码块 Prism 高亮+复制按钮不受影响 (3) 主题切换重渲染 (4) sepia 暖色容器融合 (5) 导出 HTML 嵌入 Mermaid CDN 脚本 (6) 语法错误 in-page 占位符。
 - 2026-06-19 修复 Markdown 文件以 UTF-8 BOM 开头时首行一级标题被当作普通段落的问题，并增加回归测试。
-- 2026-06-19 初始化并提交 Spec Kit 与 speckit-superpowers-bridge 工作流，后续开发默认通过 spec、plan、tasks 和 handoff 执行。
+- 2026-12-20 移除 Bridge 扩展、钩子及交接快照，保留 Spec Kit 与已有规格。项目验证入口为 `go run ./scripts/verify`。
+- 2026-06-19 初始化并提交 Spec Kit 与 Bridge 工作流。
 - 2026-06-19 按 speckit bridge 流程将指定 SVG 转换为 md-preview 应用图标，更新 build/appicon.png 与 build/windows/icon.ico，并完成 Wails 构建验证。
 - 2026-06-19 将 UTF-8 BOM 标题排查经验写入 Obsidian Inbox，并预览 README 确认当前文档展示合适。
 - 2026-06-16 修复 Wails WebView2 中选择文本后无法粘贴的问题：添加 Ctrl+C 复制和 Ctrl+A 全选的 JS 层拦截，调用 ClipboardSetText 写入系统剪贴板

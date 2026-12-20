@@ -22,6 +22,20 @@
 
 ## 验证命令
 
+从仓库根目录运行 `go run ./scripts/verify`。首次准备依赖用 `go mod download` 和 `npm --prefix frontend ci`。Go 会嵌入 `frontend/dist`，全新检出时需先构建前端。验证入口已按此顺序执行。
+
+| 功能 | 入口 | 验收方式 | 已知问题与边界 |
+| --- | --- | --- | --- |
+| CLI、Markdown、安全过滤、图片 | `main.go`、`app.go`、`local_assets.go` | L0 执行 Go 测试和 vet，覆盖参数、BOM、脚注、路径与图片白名单 | 切换文档后旧图片 ID 必须失效 |
+| 构建、主题、Mermaid、导出 | `frontend/src`、`ExportHTML` | L0 运行 TypeScript、Vite 及现有导出测试 | 构建通过仍可能白屏。图表外观、主题、打印对话框需专项实测 |
+| 自动更新 | `update.go` | L0 运行更新测试，使用本地响应和测试文件 | 不覆盖真实安装替换。L1 使用临时设置关闭启动检查 |
+| 桌面加载与 Wiki 跳转 | `Wiki-Demo.md` 的 README 链接 | L1 新打包 macOS 应用，CUA 读取菜单、中文标题和链接，按角色与名称点击，等同一窗口显示 README 标题与正文 | 首次无障碍树可能只有外壳；点击回执可能为 `unverifiable`，必须回读 |
+| 验收证据 | `scripts/verify` | L2 校验前后 JSON、无障碍点击路径、同一进程和窗口、PNG 解码及尺寸。用 `go test ./scripts/verify` 回放正反例 | 检查截图完整性，视觉质量仍需查看图片。Windows 尚未接入桌面验收 |
+
+离线检查用 `-offline`。桌面验收用 `-require-desktop`，要求 macOS 图形会话、Wails v2 CLI、CUA Driver 及辅助功能和录屏权限。默认模式缺条件会报告 SKIP。临时构建复用本次前端输出和仓库内绑定，跳过绑定再生成。改动 Go 绑定时另做常规 Wails 构建并审查生成差异。
+
+临时证据目录见命令输出。只报告实际通过的层次，保留失败时的日志与最后一次窗口状态。
+
 ```bash
 go test ./...
 wails generate module

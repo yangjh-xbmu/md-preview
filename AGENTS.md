@@ -31,6 +31,13 @@ The CLI validates one `.md` or `.markdown` file, starts the Wails desktop app, r
 | User docs | `README.md` | Install, run, options, troubleshooting |
 | Dev docs | `CLAUDE.md` | Implementation notes and verification commands |
 
+## Verification
+
+Use the project skill [verify-md-preview](.agents/skills/verify-md-preview/SKILL.md).
+Run `go run ./scripts/verify` at the repository root. For desktop acceptance use
+`go run ./scripts/verify -require-desktop`. Report the evidence path and skipped
+checks. A skipped desktop run does not establish desktop behavior.
+
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read `specs/005-wiki-link-navigation/plan.md`.

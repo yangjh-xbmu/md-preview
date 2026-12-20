@@ -1,0 +1,20 @@
+{
+  "pid": 1,
+  "window_id": 2,
+  "window_title": "README.md",
+  "screenshot_frame_valid": true,
+  "screenshot_width": 4,
+  "screenshot_height": 3,
+  "elements": [
+    {
+      "role": "AXPopUpButton",
+      "label": "Menu",
+      "element_token": "s0000000d:2"
+    },
+    {
+      "role": "AXHeading",
+      "label": "md-preview",
+      "element_token": "s0000000d:49"
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "pid": 1,
+  "window_id": 2,
+  "window_title": "Wiki-Demo.md",
+  "screenshot_frame_valid": true,
+  "screenshot_width": 4,
+  "screenshot_height": 3,
+  "elements": [
+    {
+      "role": "AXPopUpButton",
+      "label": "Menu",
+      "element_token": "s0000000c:2"
+    },
+    {
+      "role": "AXHeading",
+      "label": "Wiki 链接导航演示",
+      "element_token": "s0000000c:3"
+    },
+    {
+      "role": "AXLink",
+      "label": "README",
+      "element_token": "s0000000c:8"
+    },
+    {
+      "role": "AXLink",
+      "label": "Wiki 链接导航演示",
+      "element_token": "s0000000c:14"
+    }
+  ]
+}
