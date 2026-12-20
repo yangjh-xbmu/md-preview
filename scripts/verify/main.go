@@ -11,12 +11,21 @@ import (
 )
 
 func main() {
-	required := flag.Bool("require-desktop", false, "fail if the macOS desktop check cannot run")
-	offline := flag.Bool("offline", false, "run only the offline checks")
+	required := flag.Bool("require-desktop", false, "run native Wails/CUA checks on an isolated desktop only")
+	offline := flag.Bool("offline", false, "run build and unit checks without a browser")
+	replay := flag.String("replay", "", "validate saved native evidence only, without launching an app")
 	flag.Parse()
-	if flag.NArg() != 0 || (*required && *offline) {
+	if flag.NArg() != 0 || (*required && *offline) || (*replay != "" && (*required || *offline)) {
 		flag.Usage()
 		os.Exit(2)
+	}
+	if *replay != "" {
+		if err := checkEvidence(*replay); err != nil {
+			fmt.Fprintln(os.Stderr, "FAIL replay:", err)
+			os.Exit(1)
+		}
+		fmt.Println("PASS replay: archived themes and Wiki evidence only, no live desktop check")
+		return
 	}
 	dir, err := os.MkdirTemp("", "md-preview-evidence-")
 	if err != nil {
@@ -51,6 +60,9 @@ func runIn(work, dir, name, program string, args ...string) error {
 }
 
 func verify(dir string, offline, required bool) error {
+	if required && os.Getenv("MD_PREVIEW_ISOLATED_DESKTOP") != "1" {
+		return fmt.Errorf("native Wails may activate its window; -require-desktop needs MD_PREVIEW_ISOLATED_DESKTOP=1 on a dedicated test desktop")
+	}
 	// Go embeds the Vite output, which is absent in a fresh checkout.
 	if err := run(dir, "frontend", "npm", "--prefix", "frontend", "run", "build"); err != nil {
 		return err
@@ -71,6 +83,15 @@ func verify(dir string, offline, required bool) error {
 	}
 	fmt.Println("PASS L0: frontend, keyboard, Go tests and vet")
 	if offline {
+		fmt.Println("SKIP headless and native L1/L2: -offline")
+		return nil
+	}
+	if !required {
+		if err := runIn("frontend", dir, "headless", "node", "tests/headless.mjs", dir); err != nil {
+			return fmt.Errorf("headless UI: %w; check frontend dependencies and Chromium Headless Shell", err)
+		}
+		fmt.Println("PASS headless: theme selection and Wiki navigation (simulated Wails bindings)")
+		fmt.Println("SKIP native L1/L2: no desktop app or CUA started")
 		return nil
 	}
 	reason, err := unavailable()
@@ -78,11 +99,7 @@ func verify(dir string, offline, required bool) error {
 		return err
 	}
 	if reason != "" {
-		if required {
-			return fmt.Errorf("desktop required: %s", reason)
-		}
-		fmt.Println("SKIP L1/L2:", reason)
-		return nil
+		return fmt.Errorf("desktop required: %s", reason)
 	}
 	if err := desktop(dir); err != nil {
 		return fmt.Errorf("L1: %w", err)

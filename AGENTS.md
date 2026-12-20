@@ -34,9 +34,12 @@ The CLI validates one `.md` or `.markdown` file, starts the Wails desktop app, r
 ## Verification
 
 Use the project skill [verify-md-preview](.agents/skills/verify-md-preview/SKILL.md).
-Run `go run ./scripts/verify` at the repository root. For desktop acceptance use
-`go run ./scripts/verify -require-desktop`. Report the evidence path and skipped
-checks. A skipped desktop run does not establish desktop behavior.
+Run `go run ./scripts/verify` for build, unit and headless UI checks. Use
+`-offline` for build and unit checks alone and `-replay DIR` for saved native
+evidence. Never activate a window on a shared desktop. Reserve
+`-require-desktop` for a dedicated macOS test desktop explicitly marked by its
+operator. Never set the isolation marker to bypass the guard. Report evidence
+and skipped checks. Headless tests and replay cannot establish live native behavior.
 
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,

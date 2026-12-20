@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"image"
 	"image/png"
 	"os"
@@ -53,13 +54,44 @@ func TestEvidence(t *testing.T) {
 		{"stale document", "after.json", "README.md", "Wiki-Demo.md"},
 		{"bad frame", "before.json", "true", "false"},
 		{"corrupt capture", "after.png", "PNG", "BAD"},
+		{"missing theme", "theme-Light.json", "", ""},
+		{"corrupt theme", "theme-Dark.png", "PNG", "BAD"},
+		{"theme window", "theme-Sepia.json", `"window_id":2`, `"window_id":3`},
+		{"unselected theme", "theme-Dark.json", `"value":"1"`, `"value":"0"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			if err := os.CopyFS(dir, os.DirFS("testdata")); err != nil {
 				t.Fatal(err)
 			}
-			for _, file := range []string{"before.png", "after.png"} {
+			files := []string{"before.png", "after.png"}
+			var base snapshot
+			data, err := os.ReadFile(filepath.Join(dir, "before.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = json.Unmarshal(data, &base); err != nil {
+				t.Fatal(err)
+			}
+			for _, selected := range themes {
+				s := base
+				for _, label := range themes {
+					value := "0"
+					if label == selected {
+						value = "1"
+					}
+					s.Elements = append(s.Elements, element{Role: "AXMenuItem", Label: label, Value: value})
+				}
+				raw, err := json.Marshal(s)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = os.WriteFile(filepath.Join(dir, "theme-"+selected+".json"), raw, 0600); err != nil {
+					t.Fatal(err)
+				}
+				files = append(files, "theme-"+selected+".png")
+			}
+			for _, file := range files {
 				if err := os.WriteFile(filepath.Join(dir, file), screenshot.Bytes(), 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -84,7 +116,7 @@ func TestEvidence(t *testing.T) {
 					}
 				}
 			}
-			err := checkEvidence(dir)
+			err = checkEvidence(dir)
 			if (err == nil) != (tc.file == "") {
 				t.Fatalf("unexpected evidence verdict: %v", err)
 			}

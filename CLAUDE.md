@@ -24,7 +24,7 @@
 
 ## 验证命令
 
-从仓库根目录运行 `go run ./scripts/verify`。首次准备依赖用 `go mod download` 和 `npm --prefix frontend ci`。Go 会嵌入 `frontend/dist`，全新检出时需先构建前端。验证入口已按此顺序执行。
+从仓库根目录运行 `go run ./scripts/verify`。首次准备依赖用 `go mod download`、`npm --prefix frontend ci` 和 `node frontend/node_modules/playwright-core/cli.js install --only-shell chromium`。验证入口先构建 Go 要嵌入的 `frontend/dist`，再执行基础检查与无窗口 UI 测试。运行时不下载浏览器、不打开监听端口，缺少浏览器会失败。
 
 | 功能 | 入口 | 验收方式 | 已知问题与边界 |
 | --- | --- | --- | --- |
@@ -34,9 +34,12 @@
 | 主题选择 | `App.tsx` 的主题菜单 | L1 依次切换三个主题并回到初始主题，每次重开菜单核对唯一选中项。查看 `theme-*.json` 和同名截图 | macOS 的菜单单选项由 AXValue 表示选中状态。键盘焦点和读屏播报需单独检查 |
 | 自动更新 | `update.go` | L0 运行更新测试，使用本地响应和测试文件 | 不覆盖真实安装替换。L1 使用临时设置关闭启动检查 |
 | 桌面加载与 Wiki 跳转 | `Wiki-Demo.md` 的 README 链接 | L1 新打包 macOS 应用，CUA 读取菜单、中文标题和链接，按角色与名称点击，等同一窗口显示 README 标题与正文 | 首次无障碍树可能只有外壳；点击回执可能为 `unverifiable`，必须回读 |
-| 验收证据 | `scripts/verify` | L2 校验前后 JSON、无障碍点击路径、同一进程和窗口、PNG 解码及尺寸。用 `go test ./scripts/verify` 回放正反例 | 检查截图完整性，视觉质量仍需查看图片。Windows 尚未接入桌面验收 |
+| 无窗口 UI | `frontend/tests/headless.mjs` | 加载正式构建、模拟 Wails 接口，切换主题、Esc 关闭菜单、Wiki 点击和返回。查看 ui-*.yaml 和 ui-*.png | 仅覆盖前端。不会连接用户浏览器或启动 Wails |
+| 原生证据 | `scripts/verify` | L2 校验三种主题唯一选中项、Wiki 跳转、无障碍点击路径、进程窗口、PNG 解码及尺寸。用 `go test ./scripts/verify` 回放正反例 | 视觉质量需查看图片。Windows 尚未接入原生验收 |
 
-离线检查用 `-offline`。桌面验收用 `-require-desktop`，要求 macOS 图形会话、Wails v2 CLI、CUA Driver 及辅助功能和录屏权限。默认模式缺条件会报告 SKIP。临时构建复用本次前端输出和仓库内绑定，跳过绑定再生成。改动 Go 绑定时另做常规 Wails 构建并审查生成差异。
+基础检查用 `-offline`。已有原生证据用 `-replay DIR`，该入口不构建、不启动 GUI，只核对保存的记录。两者和默认无窗口检查均不能证明当前版本的原生桌面行为。
+
+原生验收用 `-require-desktop`，仅限独立测试机或虚拟机的 macOS 图形会话，需 Wails v2 CLI、CUA Driver 及辅助功能和录屏权限。专用环境由操作员预设 `MD_PREVIEW_ISOLATED_DESKTOP=1`。该标记声明已有隔离，无法创建隔离。Wails 启动可能主动激活窗口，后台点击也无法防止启动抢焦点。共享桌面禁止设置此标记。临时构建复用前端输出和仓库内绑定，改动 Go 绑定时另做常规 Wails 构建并审查生成差异。
 
 临时证据目录见命令输出。只报告实际通过的层次，保留失败时的日志与最后一次窗口状态。
 

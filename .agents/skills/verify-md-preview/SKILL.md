@@ -7,12 +7,12 @@ description: 验证 md-preview 的构建、Go 行为、macOS 主题选中状态�
 
 在当前工作树的仓库根目录执行。按 [CLAUDE.md 的功能地图](../../../CLAUDE.md#验证命令) 选择检查，补测本次改动影响的用户路径。
 
-* 日常检查用 `go run ./scripts/verify`。缺少桌面条件时记录 SKIP 与原因。
-* 仅做离线检查用 `go run ./scripts/verify -offline`。需要预先准备 Go 模块与前端依赖。
-* 桌面改动或发布前用 `go run ./scripts/verify -require-desktop`。要求三层 PASS 且退出码为 0。缺少依赖或权限时报告阻塞。
+* 日常用 `go run ./scripts/verify`。L0 后使用 Chromium Headless Shell 和模拟 Wails 接口，检查 `headless.log`、`ui-*.yaml` 和 `ui-*.png`。缺少浏览器时按开发说明处理，禁止切换有窗口浏览器。
+* 只运行构建、键盘和 Go 检查用 `go run ./scripts/verify -offline`。回放已有原生证据用 `go run ./scripts/verify -replay DIR`，只证明该目录的历史证据符合检查条件。
+* 原生验收只在操作员已标记的专用 macOS 测试桌面运行 `go run ./scripts/verify -require-desktop`。要求三层 PASS 且退出码为 0。禁止自行设置隔离标记、在共享桌面启动 Wails、抢焦点或借用用户窗口。缺少隔离环境时明确报告原生未验。
 * 调试验收门用 `go test ./scripts/verify -v`。修改样本时同步检查反例仍能失败。
 
-读取 Evidence 目录中的构建与测试日志。桌面检查对照 before.json、click.json、after.json 和两张 PNG，确认同一个窗口从 Wiki-Demo.md 切换到 README.md。首次读取可能只有窗口外壳。点击结果未确认时先回读，避免重复触发。
+读取 Evidence 目录中的构建与测试日志。仅原生验收或回放时核对以下桌面证据。对照 before.json、click.json、after.json 和两张 PNG，确认同一个窗口从 Wiki-Demo.md 切换到 README.md。首次读取可能只有窗口外壳。点击结果未确认时先回读，避免重复触发。
 
 核对 theme-Light.json、theme-Dark.json 和 theme-Sepia.json。菜单重新打开后，仅目标主题的 AXMenuItem 值应为 1，另两项应为 0。对照同名 PNG 查看视觉状态。
 
