@@ -55,13 +55,21 @@ func verify(dir string, offline, required bool) error {
 	if err := run(dir, "frontend", "npm", "--prefix", "frontend", "run", "build"); err != nil {
 		return err
 	}
+	if err := runIn("frontend", dir, "keyboard-build", "node", "node_modules/typescript/bin/tsc",
+		"--target", "ES2020", "--module", "commonjs", "--strict", "--outDir", dir,
+		"src/keyboard.ts", "tests/keyboard.test.ts"); err != nil {
+		return err
+	}
+	if err := run(dir, "keyboard", "node", filepath.Join(dir, "tests/keyboard.test.js")); err != nil {
+		return err
+	}
 	if err := run(dir, "tests", "go", "test", "-count=1", "-v", "./..."); err != nil {
 		return err
 	}
 	if err := run(dir, "vet", "go", "vet", "./..."); err != nil {
 		return err
 	}
-	fmt.Println("PASS L0: frontend, Go tests and vet")
+	fmt.Println("PASS L0: frontend, keyboard, Go tests and vet")
 	if offline {
 		return nil
 	}
