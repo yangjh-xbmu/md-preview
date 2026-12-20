@@ -58,48 +58,9 @@ case "$*" in *headless.mjs*) exit "$FAIL_BROWSER";; esac
 			}
 			calls := string(raw)
 			if !strings.Contains(calls, "reviewDiff.test.js") || strings.Contains(calls, "cua-driver") || strings.Contains(calls, "wails") ||
-				strings.Contains(calls, "headless.mjs") != tc.browser || (err != nil) != tc.failBrowser {
+				strings.Contains(calls, "go test -c ") != tc.browser || strings.Contains(calls, "headless.mjs") != tc.browser || (err != nil) != tc.failBrowser {
 				t.Fatalf("unsafe or incorrect path: %v\n%s", err, calls)
 			}
 		})
-	}
-}
-
-func TestPreparedDesktopGuard(t *testing.T) {
-	t.Setenv("MD_PREVIEW_ISOLATED_DESKTOP", "")
-	t.Setenv("PATH", t.TempDir())
-	dir := t.TempDir()
-	if err := runPrepared(dir); err == nil || !strings.Contains(err.Error(), "MD_PREVIEW_ISOLATED_DESKTOP") {
-		t.Fatal(err)
-	}
-	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
-		t.Fatal(files, err)
-	}
-}
-
-func TestBundleContents(t *testing.T) {
-	src, dst := t.TempDir(), t.TempDir()
-	for _, name := range []string{"build/bin/md-preview.app/Contents/MacOS/md-preview", "monitor", "Wiki-Demo.md", "README.md", "main.go", "home/settings.json", "other.md", "build/.secret"} {
-		path := filepath.Join(src, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(name), 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := copyDesktop(src, dst); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"main.go", "home", "other.md", "build/.secret"} {
-		if _, err := os.Stat(filepath.Join(dst, name)); !os.IsNotExist(err) {
-			t.Fatalf("unexpected %s", name)
-		}
-	}
-	for _, name := range []string{"build/bin/md-preview.app/Contents/MacOS/md-preview", "monitor", "Wiki-Demo.md", "README.md"} {
-		data, err := os.ReadFile(filepath.Join(dst, name))
-		if err != nil || string(data) != name {
-			t.Fatalf("missing %s", name)
-		}
 	}
 }

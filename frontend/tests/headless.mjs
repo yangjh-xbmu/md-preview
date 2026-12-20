@@ -9,6 +9,7 @@ const { chromium } = await import('playwright-core');
 const evidence = process.argv[2];
 const browser = await chromium.launch({ headless: true });
 try {
+  const { localReview, reviewMethods } = await import("./localReview.mjs");
   const page = await browser.newPage({ reducedMotion: 'reduce', serviceWorkers: 'block' });
   page.setDefaultTimeout(5000);
   const errors = [];
@@ -21,7 +22,7 @@ try {
     if (!/^\/assets\/[\w.-]+\.(js|css)$/.test(url.pathname)) return route.abort();
     return route.fulfill({ path: 'dist' + url.pathname });
   });
-  await page.addInitScript(() => {
+  await page.addInitScript((methods) => {
     const demo = { filePath: '/Wiki-Demo.md', html: '<h1>Wiki 演示</h1><a href="README.md">README</a>' };
     const readme = { filePath: '/README.md', html: '<h1>md-preview</h1>' };
     let sequence = 0;
@@ -56,7 +57,13 @@ try {
       GetUpdateSettings: async () => ({ autoUpdateEnabled: false }),
       GetUpdateStatus: async () => ({ state: 'idle', autoUpdateEnabled: false }),
     } } };
-  });
+    if (location.search === '?local') {
+      const app = window.go.main.App;
+      for (const method of methods) {
+        app[method] = (...args) => window.reviewCall(method, ...args);
+      }
+    }
+  }, reviewMethods);
   await page.goto('https://preview.invalid/');
   const menu = page.getByRole('button', { name: 'Menu', exact: true });
   const heading = name => page.getByRole('heading', { name, exact: true }).waitFor();
@@ -121,6 +128,7 @@ try {
   await page.getByText('Backend did not respond', { exact: false }).waitFor();
   await page.evaluate(() => window.finishLoad());
   await heading('Wiki 演示');
+  await localReview(page, evidence, process.argv[3]);
   assert.deepEqual(errors, []);
   console.log('PASS: three themes, Escape, Wiki navigation, failed back and retry, out-of-order updates, read recovery, baseline error and late initial load');
 } finally {
