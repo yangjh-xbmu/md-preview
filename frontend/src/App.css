@@ -65,7 +65,20 @@
 }
 
 .md-preview-content-layout .md-preview-main-panel {
+  min-width: 0;
   min-height: 420px;
+}
+
+@media screen and (max-width: 760px) {
+  .md-preview-content-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .md-preview-content-layout .md-preview-toc {
+    grid-row: 1;
+    position: static;
+    max-height: 30vh;
+  }
 }
 
 .md-preview-toc a {

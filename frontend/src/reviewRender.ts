@@ -117,6 +117,34 @@ function highlight(a: Node, b: Node, split: boolean) {
 	Array.from(a.childNodes).forEach((node, index) => highlight(node, children[index], split));
 }
 
+// A contiguous change stays one navigation step. In reading mode give each
+// aligned list item its own marker, including items with continuation lines.
+function itemRanges(block: main.ReviewBlock, range: SourceRange): SourceRange[] {
+	const end = range.start + range.count;
+	if (!block.items || range.start < block.start || end > block.end + 1) return [];
+	const starts = [range.start, ...block.items.filter(line => line > range.start && line < end)];
+	const lines = range.text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+	return starts.map((start, i) => {
+		const stop = starts[i + 1] ?? end;
+		const text = lines.slice(start - range.start, stop - range.start).join("");
+		return { ...range, start, count: stop - start, text };
+	});
+}
+
+function readingEdits(pair: main.ReviewPair, edit: ReviewChange, block?: main.ReviewBlock) {
+	if (!block?.items || edit.kind !== "replace" || (edit.before.count === 1 && edit.after.count === 1))
+		return [edit];
+	const old = pair.baselineBlocks?.find(b => b.start <= edit.before.start && edit.before.start <= b.end);
+	const before = old ? itemRanges(old, edit.before) : [];
+	const after = itemRanges(block, edit.after);
+	// If item counts differ, show the entire source change instead of pairing
+	// unrelated items or dropping the tail of the change.
+	if (!before.length || before.length !== after.length) return [];
+	return after.map((range, i) => ({
+		...edit, before: before[i], after: range, parts: inline(before[i].text, range.text),
+	}));
+}
+
 // Only replace text in a matching, ordinary block. Keep interactive resources,
 // diagrams and complex structural edits intact, with the source diff alongside.
 function expandMarker(target: HTMLElement, pair: main.ReviewPair, edits: ReviewChange[]) {
@@ -167,12 +195,16 @@ export function mountReadingMarkers(body: HTMLElement, gutter: HTMLElement, pair
 		const line = edit.after.start;
 		while (i < blocks.length && blocks[i].end < line) i++;
 		const node = nodes[i] ?? nodes.at(-1) ?? body;
-		const item = blocks[i]?.items?.findLastIndex(start => start <= line);
-		const target = item !== undefined && item >= 0 && node.matches("ol,ul")
-			? (node.children.item(item) as HTMLElement | null) ?? node : node;
-		const group = grouped.get(target) ?? [];
-		group.push(edit);
-		grouped.set(target, group);
+		const items = blocks[i]?.items;
+		const parts = readingEdits(pair, edit, blocks[i]);
+		for (const part of parts.length ? parts : [edit]) {
+			const item = parts.length && items ? items.findLastIndex(start => start <= part.after.start) : -1;
+			const target = item >= 0 && node.matches("ol,ul")
+				? (node.children.item(item) as HTMLElement | null) ?? node : node;
+			const group = grouped.get(target) ?? [];
+			group.push(part);
+			grouped.set(target, group);
+		}
 	}
 
 	const markers = Array.from(grouped, ([target, changes], index) => {

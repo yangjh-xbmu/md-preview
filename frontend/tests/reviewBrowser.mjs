@@ -191,6 +191,41 @@ export async function reviewBrowser(page, evidence) {
   await page.screenshot({ path: join(evidence, 'review-list-markers.png') });
   await markers.nth(2).click();
   assert.equal(await page.locator('ol li').last().innerText(), '观察');
+  const list = JSON.parse(await readFile(join(evidence, 'review-list.json'), 'utf8'));
+  await page.evaluate(pair => {
+    window.previewService.ReviewSources = async () => pair;
+    window.previewService.BeginReview = async () => pair;
+    window.updatePreview({
+      sequence: 201, filePath: '/sample.md', version: 'adjacent',
+      html: pair.shownBlocks.map(b => b.html).join(''),
+      review: { epoch: 'adjacent', pending: true },
+    });
+  }, list);
+  await page.getByRole('heading', { name: '样本' }).waitFor();
+  await markers.first().waitFor();
+  const widths = [];
+  for (const width of [1280, 800, 390]) {
+    await page.setViewportSize({ width, height: 700 });
+    const body = await page.locator('.review-reading .markdown-body').boundingBox();
+    const toc = await page.locator('.md-preview-toc').boundingBox();
+    widths.push(body.width);
+    assert.ok(toc.y + toc.height <= body.y || body.x + body.width <= toc.x, 'outline overlaps text');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  }
+  console.log('Reading widths', widths, 'adjacent markers', await markers.count());
+  assert.ok(widths.every(width => width >= 280), 'reading column collapsed');
+  assert.equal(await markers.count(), 2);
+  await markers.first().click();
+  await markers.last().click();
+  assert.deepEqual(await page.locator('ol li del').allTextContents(), ['120', '60']);
+  assert.deepEqual(await page.locator('ol li ins').allTextContents(), ['150', '90']);
+  await page.screenshot({ path: join(evidence, 'review-adjacent-390.png') });
+  await markers.first().click();
+  assert.deepEqual(await page.locator('ol li del').allTextContents(), ['60']);
+  await command(page, '修订');
+  await dialog.waitFor();
+  assert.deepEqual(await page.locator('.review-paper del.review-edit').allTextContents(), ['120', '60']);
+  await page.setViewportSize({ width: 1280, height: 960 });
   assert.equal(await page.evaluate(() => window.evil), undefined);
   assert.deepEqual(requests, []);
   console.log(
