@@ -15,6 +15,8 @@ type ReviewStatus struct {
 }
 
 type ReviewPair struct {
+	BaselineBlocks   []ReviewBlock   `json:"baselineBlocks"`
+	ShownBlocks      []ReviewBlock   `json:"shownBlocks"`
 	BaselineHeadings []ReviewHeading `json:"baselineHeadings"`
 	ShownHeadings    []ReviewHeading `json:"shownHeadings"`
 	Baseline         string          `json:"baseline"`
@@ -69,9 +71,10 @@ func (a *App) BeginReview(epoch string) (ReviewPair, error) {
 		return ReviewPair{}, errors.New("review unavailable; check the current document and baseline")
 	}
 	s.shown, s.token = s.latest, rand.Text()
-	return ReviewPair{Baseline: s.base.Source, Shown: s.shown, Token: s.token,
-		BaselineHeadings: a.reviewHeadings(s.base.Source), ShownHeadings: a.reviewHeadings(s.shown),
-	}, nil
+	pair := ReviewPair{Baseline: s.base.Source, Shown: s.shown, Token: s.token}
+	pair.BaselineHeadings, pair.BaselineBlocks = a.reviewDocument(pair.Baseline)
+	pair.ShownHeadings, pair.ShownBlocks = a.reviewDocument(pair.Shown)
+	return pair, nil
 }
 
 func (a *App) MarkReviewed(token string) (ReviewStatus, error) {

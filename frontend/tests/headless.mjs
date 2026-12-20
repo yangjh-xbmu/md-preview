@@ -115,6 +115,8 @@ try {
   }));
   await heading('Still readable');
   await page.getByRole('alert').filter({ hasText: 'Damaged baseline' }).waitFor();
+  const { reviewBrowser } = await import("./reviewBrowser.mjs");
+  await reviewBrowser(page, evidence);
   await page.goto('https://preview.invalid/?slow');
   await page.getByText('Backend did not respond', { exact: false }).waitFor();
   await page.evaluate(() => window.finishLoad());

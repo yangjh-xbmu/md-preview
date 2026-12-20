@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+export async function reviewBrowser(page, evidence) {
+  const pair = JSON.parse(await readFile(join(evidence, 'review-pair.json'), 'utf8'));
+  const requests = [];
+  page.on('request', (request) => {
+    if (!request.url().startsWith('https://preview.invalid/assets/')) requests.push(request.url());
+  });
+  await page.evaluate((pair) => {
+    const app = window.go.main.App;
+    app.BeginReview = async () => pair;
+    app.EndReview = async (token) => {
+      window.ended = token;
+    };
+    window.publish = (sequence, updated) =>
+      window.updatePreview({
+        sequence,
+        filePath: '/lecture.md',
+        html: '<p>讲义</p>',
+        review: { epoch: 'doc', pending: true, updated },
+      });
+    window.publish(110, false);
+  }, pair);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await button('审阅变更').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.waitFor();
+  const next = async () => button('下一处').click();
+  await dialog.locator('h1 ins').waitFor();
+  await next();
+  await dialog.locator('strong del').waitFor();
+  assert.equal(await dialog.locator('strong del').innerText(), '120');
+  assert.equal(await dialog.locator('strong ins').innerText(), '150');
+  assert.equal(await dialog.locator('.review-content p').count(), 1);
+  await page.evaluate(() => window.publish(111, true));
+  await dialog.getByText('有新版本', { exact: true }).waitFor();
+  await button('左右对照').click();
+  await page.screenshot({ path: join(evidence, 'review-compare.png') });
+  assert.equal(await dialog.locator('.review-content strong').count(), 2);
+  await button('源码').click();
+  assert.match(await dialog.innerText(), /\*\*120\*\*/);
+  await button('排版').click();
+  await button('行内修订').click();
+  await next();
+  await dialog.locator('ul li ins').waitFor();
+  await next();
+  await dialog.locator('td ins').waitFor();
+  assert.equal(await dialog.locator('table').count(), 1);
+  assert.equal(await dialog.locator('td:has(ins)').count(), 1);
+  await page.screenshot({ path: join(evidence, 'review-table.png') });
+  await next();
+  await dialog.locator('.katex').last().waitFor();
+  await page.screenshot({ path: join(evidence, 'review-math.png') });
+  assert.equal(await dialog.locator('.katex').count(), 2);
+  assert.equal(await dialog.locator('.katex :is(ins,del)').count(), 0);
+  await next();
+  await dialog.locator('.md-mermaid svg').nth(1).waitFor();
+  await page.screenshot({ path: join(evidence, 'review-diagrams.png') });
+  await next();
+  await dialog.getByText(/排版相同/).waitFor();
+  assert.equal(await dialog.locator('a').count(), 0);
+  await button('源码').click();
+  assert.match(await dialog.innerText(), /invalid\/a/);
+  assert.match(await dialog.innerText(), /invalid\/b/);
+  await button('排版').click();
+  await next();
+  await dialog.getByText(/排版相同/).waitFor();
+  await next();
+  await dialog.locator('pre del').waitFor();
+  assert.match(await dialog.locator('pre del').innerText(), /x := 1/);
+  await next();
+  await dialog.getByText(/表格结构/).waitFor();
+  assert.equal(await dialog.locator('table').count(), 2);
+  await next();
+  assert.equal(await dialog.locator('img').count(), 0);
+  await next();
+  await dialog.getByText(/公式排版失败/).waitFor();
+  assert.equal(await dialog.locator('.katex').count(), 1);
+  await next();
+  await dialog.locator('.md-mermaid-error').waitFor();
+  await dialog.locator('.md-mermaid svg').waitFor();
+  await next();
+  assert.equal(await dialog.locator('script').count(), 0);
+  await next();
+  await dialog.locator('.review-content ins').waitFor();
+  await next();
+  assert.equal(await dialog.locator('table').count(), 2, 'whole tables for inserted rows');
+  await dialog.getByText(/表格结构/).waitFor();
+  await next();
+  assert.equal(
+    await dialog
+      .locator('pre ins')
+      .innerText()
+      .then((s) => s.trim()),
+    'a(1)',
+  );
+  await next();
+  assert.equal(
+    await dialog
+      .locator('pre ins')
+      .innerText()
+      .then((s) => s.trim()),
+    'b(2)',
+  );
+  await next();
+  await dialog.locator('.md-mermaid-error').nth(1).waitFor();
+  assert.equal(await dialog.locator('a').count(), 0);
+  await next();
+  assert.deepEqual(await dialog.locator('li').allTextContents(), ['丙']);
+  await button('左右对照').click();
+  assert.deepEqual(await dialog.locator('li').allTextContents(), ['丙']);
+  await next();
+  assert.equal(await dialog.locator('.review-content del.review-edit').innerText(), '360');
+  assert.equal(await dialog.locator('.review-content del:not(.review-edit)').count(), 2);
+  await next();
+  assert.deepEqual(await dialog.locator('blockquote code').allTextContents(), [
+    'unchanged()\n',
+    'unchanged()\n',
+  ]);
+  assert.equal(await dialog.locator('blockquote code :is(del,ins)').count(), 0);
+  assert.equal(await button('下一处').isDisabled(), true);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(await page.evaluate(() => window.ended), pair.token);
+  assert.equal(await button('审阅变更').evaluate((node) => node === document.activeElement), true);
+  assert.equal(await page.evaluate(() => window.evil), undefined);
+  assert.deepEqual(requests, []);
+  console.log(
+    'PASS rendered review, both layouts, source, isolated formulas and diagrams, no external requests',
+  );
+}

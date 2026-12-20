@@ -53,6 +53,9 @@ func runIn(work, dir, name, program string, args ...string) error {
 	cmd.Dir = work
 	cmd.Stdout, cmd.Stderr = log, log
 	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOTOOLCHAIN=local", "npm_config_offline=true")
+	if name == "tests" {
+		cmd.Env = append(cmd.Env, "MD_PREVIEW_REVIEW_FIXTURE="+dir)
+	}
 	if name == "review-diff" {
 		// The emitted CommonJS tests live outside the frontend's module tree.
 		modules, err := filepath.Abs("frontend/node_modules")

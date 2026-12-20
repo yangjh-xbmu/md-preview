@@ -66,6 +66,26 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class ReviewBlock {
+	    items?: number[];
+	    start: number;
+	    end: number;
+	    html: string;
+	    error?: string;
+
+	    static createFrom(source: any = {}) {
+	        return new ReviewBlock(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.items = source["items"];
+	        this.start = source["start"];
+	        this.end = source["end"];
+	        this.html = source["html"];
+	        this.error = source["error"];
+	    }
+	}
 	export class ReviewHeading {
 	    line: number;
 	    title: string;
@@ -81,6 +101,8 @@ export namespace main {
 	    }
 	}
 	export class ReviewPair {
+	    baselineBlocks: ReviewBlock[];
+	    shownBlocks: ReviewBlock[];
 	    baselineHeadings: ReviewHeading[];
 	    shownHeadings: ReviewHeading[];
 	    baseline: string;
@@ -93,6 +115,8 @@ export namespace main {
 
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.baselineBlocks = this.convertValues(source["baselineBlocks"], ReviewBlock);
+	        this.shownBlocks = this.convertValues(source["shownBlocks"], ReviewBlock);
 	        this.baselineHeadings = this.convertValues(source["baselineHeadings"], ReviewHeading);
 	        this.shownHeadings = this.convertValues(source["shownHeadings"], ReviewHeading);
 	        this.baseline = source["baseline"];
