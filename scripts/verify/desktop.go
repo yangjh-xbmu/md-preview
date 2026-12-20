@@ -10,13 +10,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
 type element struct {
 	Role  string
 	Label string
-	Value string
+	Value string `json:"value"`
 	Token string `json:"element_token"`
 }
 
@@ -76,7 +77,11 @@ func checkEvidence(dir string) error {
 		return errors.New("missing accessibility click evidence")
 	}
 	var first snapshot
-	for i, name := range []string{"before", "after"} {
+	names := []string{"before", "after"}
+	for _, theme := range themes {
+		names = append(names, "theme-"+theme)
+	}
+	for i, name := range names {
 		path := filepath.Join(dir, name)
 		var s snapshot
 		data, err := os.ReadFile(path + ".json")
@@ -86,16 +91,19 @@ func checkEvidence(dir string) error {
 		if err = json.Unmarshal(data, &s); err != nil {
 			return err
 		}
-		if !s.ready(i == 0) {
+		if !s.ready(name != "after") {
 			return fmt.Errorf("%s: missing expected document or controls", name)
+		}
+		if theme, ok := strings.CutPrefix(name, "theme-"); ok && s.selectedTheme() != theme {
+			return fmt.Errorf("%s: unexpected theme selection", name)
 		}
 		if i == 0 {
 			first = s
 		} else if s.PID != first.PID || s.Window != first.Window {
-			return errors.New("window changed")
+			return fmt.Errorf("%s: window changed", name)
 		}
 		if err := s.checkImage(path + ".png"); err != nil {
-			return err
+			return fmt.Errorf("%s: %w", name, err)
 		}
 	}
 	return nil
@@ -187,7 +195,7 @@ func verifyThemes(dir string, params map[string]any) error {
 		if token == "" {
 			return errors.New("missing theme control")
 		}
-		return call("click", map[string]any{"pid": params["pid"], "window_id": params["window_id"], "session": params["session"], "element_token": token}, new(json.RawMessage))
+		return call("click", map[string]any{"pid": params["pid"], "window_id": params["window_id"], "session": params["session"], "element_token": token, "delivery_mode": "background"}, new(json.RawMessage))
 	}
 	open := func(name string) (snapshot, error) {
 		s, err := capture(dir, name+"-closed", params, func(s snapshot) bool {
@@ -300,7 +308,7 @@ func desktop(dir string) error {
 		return err
 	}
 	var click json.RawMessage
-	if err := call("click", map[string]any{"pid": pid, "window_id": id, "session": params["session"], "element_token": before.token("AXLink", "README")}, &click); err != nil {
+	if err := call("click", map[string]any{"pid": pid, "window_id": id, "session": params["session"], "element_token": before.token("AXLink", "README"), "delivery_mode": "background"}, &click); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(dir, "click.json"), click, 0600); err != nil {
