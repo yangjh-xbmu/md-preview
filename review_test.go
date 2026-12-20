@@ -64,6 +64,13 @@ func TestReviewOnlyConfirmsShownSnapshot(t *testing.T) {
 	if !p.Review.Updated || !p.Review.Pending {
 		t.Fatal(p.Review)
 	}
+	sources, err := a.ReviewSources(p.Review.Epoch)
+	if err != nil || len(sources) != 2 || sources[0] != "A" || sources[1] != "C\n" {
+		t.Fatal(sources, err)
+	}
+	if _, err := a.ReviewSources("other"); err == nil {
+		t.Fatal("unrelated document exposed")
+	}
 	status, err := a.MarkReviewed(pair.Token)
 	if err != nil || !status.Pending || status.Updated {
 		t.Fatal(status, err)

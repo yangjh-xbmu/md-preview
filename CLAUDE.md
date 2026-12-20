@@ -30,7 +30,7 @@
 | --- | --- | --- | --- |
 | CLI、Markdown、安全过滤、图片 | `main.go`、`app.go`、`local_assets.go` | L0 执行 Go 测试和 vet，覆盖参数、BOM、脚注、路径与图片白名单 | 切换文档后旧图片 ID 必须失效 |
 | 审阅差异 | `review_diff.go`、`frontend/src/reviewDiff.ts` | L0 核对 Goldmark 正文标题、源码行号、连续变化组和五次保存，查看 `review-diff.log` | 两种布局共用同一份变化列表。行级超时显式报错，词级编辑距离超过 512 时保留整组原文。|
-| 审阅排版 | `Review.tsx`、`reviewRender.ts`、`tests/reviewBrowser.mjs` | Go 测试输出合成快照 `review-pair.json`，无窗口测试通过模拟桥接加载它。核查 `review-*.png`、`headless.log` 和网络请求 | 未覆盖原生 WebView 和读屏播报 |
+| 审阅排版 | `Review.tsx`、`reviewRender.ts`、`tests/reviewBrowser.mjs` | Go 测试输出合成快照 `review-pair.json`，无窗口测试通过模拟桥接加载它。核查 `review-reading.png`、`review-inline.png`、`review-split*.png`、`headless.log` 和网络请求。覆盖切换定位、更新提示、确认失败重试和清除基线 | 未覆盖原生 WebView 和读屏播报 |
 | 快捷键、数学公式、Wiki 解析 | `keyboard.ts`、`app.go` | L0 编译并执行键盘测试，运行 KaTeX、MathML 和模拟库解析测试 | 真实 MyNotes 样本依赖特定 Windows 路径，缺失会跳过，见 tests.log |
 | 构建、Mermaid、导出 | `frontend/src`、`ExportHTML` | L0 运行 TypeScript、Vite 及现有导出测试 | 图表外观、打印对话框需专项实测 |
 | 主题选择 | `App.tsx` 的主题菜单 | L1 依次切换三个主题并回到初始主题，每次重开菜单核对唯一选中项。查看 `theme-*.json` 和同名截图 | macOS 的菜单单选项由 AXValue 表示选中状态。键盘焦点和读屏播报需单独检查 |

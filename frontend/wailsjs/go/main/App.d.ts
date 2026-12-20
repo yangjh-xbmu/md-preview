@@ -36,6 +36,8 @@ export function PrintPreview():Promise<void>;
 
 export function ResolveWikiLink(arg1:string):Promise<string>;
 
+export function ReviewSources(arg1:string):Promise<Array<string>>;
+
 export function SetAutoUpdateEnabled(arg1:boolean):Promise<main.UpdateSettings>;
 
 export function SetFile(arg1:string):Promise<main.PreviewPayload>;
