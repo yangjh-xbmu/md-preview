@@ -384,7 +384,7 @@ function App() {
 			setMenuOpen(false);
 		};
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (document.querySelector(".review-dialog[open]")) {
+			if (document.querySelector(".review-shell[data-reviewing=true], .review-shell dialog[open]")) {
 				if ((event.ctrlKey || event.metaKey) && ["p", "s", "o"].includes(event.key.toLowerCase())) event.preventDefault();
 				return;
 			}
@@ -470,7 +470,7 @@ function App() {
 
 		reinitForTheme(theme);
 		void renderMermaidBlocks(root, theme);
-	}, [contentHtml, theme]);
+	}, [contentHtml, theme, payload.review?.epoch]);
 
 	useEffect(() => {
 		const root = previewRef.current;
@@ -515,7 +515,7 @@ function App() {
 		});
 
 		Prism.highlightAllUnder(root);
-	}, [contentHtml]);
+	}, [contentHtml, payload.review?.epoch]);
 
 	useEffect(() => {
 		const previewEl = previewRef.current;
@@ -533,7 +533,7 @@ function App() {
 
 		previewEl.addEventListener("mouseup", handleMouseUp);
 		return () => previewEl.removeEventListener("mouseup", handleMouseUp);
-	}, []);
+	}, [payload.review?.epoch]);
 
 	useEffect(() => {
 			const previewEl = previewRef.current;
@@ -566,7 +566,7 @@ function App() {
 
 			previewEl.addEventListener("click", handleClick);
 			return () => previewEl.removeEventListener("click", handleClick);
-		}, [contentHtml]);
+		}, [contentHtml, payload.review?.epoch]);
 
 	const onTocNavigation = (event: MouseEvent, id: string) => {
 		event.preventDefault();
@@ -717,6 +717,12 @@ function App() {
 	};
 
 	const showToc = toc.length > 0 && tocVisible;
+	const paper = (
+		<>
+			<FrontmatterTable frontmatter={frontmatterData} />
+			<div ref={previewRef} className={`markdown-body theme-${theme}`} dangerouslySetInnerHTML={{ __html: contentHtml }} />
+		</>
+	);
 
 	return (
 		<div className={`min-h-screen transition-colors duration-200 md-preview-root theme-shell-${theme}`}>
@@ -821,7 +827,7 @@ function App() {
 			</div>
 
 			<div className="mx-auto flex max-w-[1400px] flex-col gap-3 p-4">
-				{busy || actionMessage ? (
+				{!payload.review?.epoch && (busy || actionMessage) ? (
 					<div className="md-preview-status md-preview-subtle">
 						{busy ? statusUnknown : actionMessage}
 					</div>
@@ -833,30 +839,36 @@ function App() {
 					</div>
 				) : null}
 
-				{payload.review?.epoch && <Review key={payload.review.epoch} status={payload.review} theme={theme} />}
-				<div className={`md-preview-content-layout ${showToc ? "" : "is-single-column"}`}>
-					<section className="md-preview-panel md-preview-main-panel">
-						<FrontmatterTable frontmatter={frontmatterData} />
-						<div ref={previewRef} className={`markdown-body theme-${theme}`} dangerouslySetInnerHTML={{ __html: contentHtml }} />
-					</section>
+				{payload.review?.epoch ? (
+					<Review key={payload.review.epoch} status={payload.review} theme={theme}
+						message={busy ? statusUnknown : actionMessage} filePath={payload.filePath} version={payload.version} onPayload={applyPayload}
+						tocVisible={tocVisible} toggleToc={toggleToc}>
+						{paper}
+					</Review>
+				) : (
+					<div className={`md-preview-content-layout ${showToc ? "" : "is-single-column"}`}>
+						<section className="md-preview-panel md-preview-main-panel">
+							{paper}
+						</section>
 
-					{showToc ? (
-						<aside className="md-preview-toc md-preview-panel">
-							<h2 className="mb-3 text-sm font-semibold">Table of Contents</h2>
-							<nav aria-label="Table of contents">
-								<ul className="space-y-1">
-									{toc.map((item) => (
-										<li key={item.id} style={{ paddingLeft: `${Math.max(item.level - 1, 0) * 0.75}rem` }}>
-											<a href={`#${item.id}`} onClick={(event) => onTocNavigation(event.nativeEvent, item.id)} className="md-preview-subtle text-sm">
-												{item.text}
-											</a>
-										</li>
-									))}
-								</ul>
-							</nav>
-						</aside>
-					) : null}
-				</div>
+						{showToc ? (
+							<aside className="md-preview-toc md-preview-panel">
+								<h2 className="mb-3 text-sm font-semibold">Table of Contents</h2>
+								<nav aria-label="Table of contents">
+									<ul className="space-y-1">
+										{toc.map((item) => (
+											<li key={item.id} style={{ paddingLeft: `${Math.max(item.level - 1, 0) * 0.75}rem` }}>
+												<a href={`#${item.id}`} onClick={(event) => onTocNavigation(event.nativeEvent, item.id)} className="md-preview-subtle text-sm">
+													{item.text}
+												</a>
+											</li>
+										))}
+									</ul>
+								</nav>
+							</aside>
+						) : null}
+					</div>
+				)}
 			</div>
 		</div>
 	);

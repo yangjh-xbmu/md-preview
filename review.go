@@ -63,6 +63,17 @@ func (a *App) observeReview(p *PreviewPayload, open bool) {
 	p.Review = &status
 }
 
+// ReviewSources lets the reading view count changes without replacing a frozen review.
+func (a *App) ReviewSources(epoch string) ([]string, error) {
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	s := &a.review
+	if epoch == "" || epoch != s.epoch || !s.status().Pending || s.readError != "" {
+		return nil, errors.New("review unavailable")
+	}
+	return []string{s.base.Source, s.latest}, nil
+}
+
 func (a *App) BeginReview(epoch string) (ReviewPair, error) {
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()

@@ -10,22 +10,30 @@ export async function reviewBrowser(page, evidence) {
   });
   await page.evaluate((pair) => {
     const app = window.go.main.App;
+    app.ReviewSources = async () => [pair.baseline, pair.shown];
     app.BeginReview = async () => pair;
     app.EndReview = async (token) => {
       window.ended = token;
     };
     window.publish = (sequence, updated) =>
-      window.updatePreview({
-        sequence,
-        filePath: '/lecture.md',
-        html: '<p>讲义</p>',
-        review: { epoch: 'doc', pending: true, updated },
-      });
+      window.updatePreview(
+        (window.current = {
+          sequence,
+          filePath: '/lecture.md',
+          html: '<p>讲义</p>',
+          review: { epoch: 'doc', pending: true, updated },
+        }),
+      );
+    app.LoadMarkdown = async () => ({
+      ...window.current,
+      sequence: ++window.current.sequence,
+      review: { ...window.current.review, updated: false },
+    });
     window.publish(110, false);
   }, pair);
   const button = (name) => page.getByRole('button', { name, exact: true });
-  await button('审阅变更').click();
-  const dialog = page.getByRole('dialog');
+  await button('28 处变更').click();
+  const dialog = page.locator('.review-result[data-active="true"]');
   await dialog.waitFor();
   const next = async () => button('下一处').click();
   await dialog.locator('h1 ins').waitFor();
@@ -35,14 +43,14 @@ export async function reviewBrowser(page, evidence) {
   assert.equal(await dialog.locator('strong ins').innerText(), '150');
   assert.equal(await dialog.locator('.review-content p').count(), 1);
   await page.evaluate(() => window.publish(111, true));
-  await dialog.getByText('有新版本', { exact: true }).waitFor();
-  await button('左右对照').click();
+  await page.getByText('有新版本', { exact: true }).waitFor();
+  await button('对照').click();
   await page.screenshot({ path: join(evidence, 'review-compare.png') });
   assert.equal(await dialog.locator('.review-content strong').count(), 2);
   await button('源码').click();
   assert.match(await dialog.innerText(), /\*\*120\*\*/);
   await button('排版').click();
-  await button('行内修订').click();
+  await button('修订').click();
   await next();
   await dialog.locator('ul li ins').waitFor();
   await next();
@@ -109,7 +117,7 @@ export async function reviewBrowser(page, evidence) {
   assert.equal(await dialog.locator('a').count(), 0);
   await next();
   assert.deepEqual(await dialog.locator('li').allTextContents(), ['丙']);
-  await button('左右对照').click();
+  await button('对照').click();
   assert.deepEqual(await dialog.locator('li').allTextContents(), ['丙']);
   await next();
   assert.equal(await dialog.locator('.review-content del.review-edit').innerText(), '360');
@@ -120,14 +128,147 @@ export async function reviewBrowser(page, evidence) {
     'unchanged()\n',
   ]);
   assert.equal(await dialog.locator('blockquote code :is(del,ins)').count(), 0);
+  await next();
+  assert.equal(await page.locator('.review-spread p').filter({ hasText: '不变的中间行' }).count(), 2);
+  assert.equal(await dialog.locator('[data-selected]').innerText(), '丙');
+  await next();
+  assert.equal(await dialog.locator('[data-selected]').innerText(), '丁');
+  await next();
+  assert.match(await dialog.locator('.is-before').innerText(), /段首/);
+  assert.match(await dialog.locator('.is-after').innerText(), /段中新句/);
+  await button('修订').click();
+  assert.equal(await page.locator('.review-result p').filter({ hasText: '不变的中间行' }).count(), 1);
+  await next();
+  assert.equal(await page.locator('.review-workspace li').filter({ hasText: '列首' }).count(), 1);
+  await button('对照').click();
+  assert.equal(await page.locator('.review-workspace li').filter({ hasText: '列首' }).count(), 2);
+  assert.match(await dialog.locator('.is-before').innerText(), /列尾/);
+  await next();
+  assert.match(await dialog.locator('[data-selected]').innerText(), /源码/);
+  await button('源码').click();
+  assert.match(await dialog.innerText(), /a\.md/);
+  assert.match(await dialog.innerText(), /b\.md/);
+  await button('排版').click();
+  await next();
+  assert.equal(await dialog.locator('[data-selected]').innerText(), '乙');
   assert.equal(await button('下一处').isDisabled(), true);
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
   assert.equal(await page.evaluate(() => window.ended), pair.token);
-  assert.equal(await button('审阅变更').evaluate((node) => node === document.activeElement), true);
+  assert.equal(await button('28 处变更').evaluate((node) => node === document.activeElement), true);
   assert.equal(await page.evaluate(() => window.evil), undefined);
+  await lectureReview(page, evidence);
   assert.deepEqual(requests, []);
   console.log(
     'PASS rendered review, both layouts, source, isolated formulas and diagrams, no external requests',
   );
+}
+
+async function lectureReview(page, evidence) {
+  const pair = JSON.parse(await readFile(join(evidence, 'lecture-pair.json'), 'utf8'));
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.evaluate((pair) => {
+    const app = window.go.main.App;
+    const state = { epoch: 'lecture', revision: 'A', pending: true, updated: false };
+    let sequence = 200;
+    let token = 0;
+    let snapshot = pair;
+    let frozen;
+    const payload = () => ({
+      sequence: ++sequence,
+      filePath: '/课堂讲义.md',
+      version: String(sequence),
+      html: snapshot.shownBlocks.map((b) => b.html).join(''),
+      review: { ...state },
+    });
+    app.LoadMarkdown = async () => payload();
+    app.ReviewSources = async () => [snapshot.baseline, snapshot.shown];
+    app.BeginReview = async () => {
+      state.updated = false;
+      frozen = { ...snapshot, token: String(++token) };
+      return frozen;
+    };
+    app.EndReview = async () => {};
+    window.save = () => {
+      const value = String(150 + token);
+      snapshot = {
+        ...snapshot,
+        shown: pair.shown.replace('150', value),
+        shownBlocks: pair.shownBlocks.map((b) => ({ ...b, html: b.html.replace('150', value) })),
+      };
+      state.updated = true;
+      window.updatePreview(payload());
+    };
+    app.MarkReviewed = async (value) => {
+      if (!window.tried) {
+        window.tried = true;
+        throw Error('未保存，请重试');
+      }
+      if (value !== frozen.token) throw Error('过期');
+      window.marked = value;
+      snapshot = { ...snapshot, baseline: frozen.shown, baselineBlocks: frozen.shownBlocks };
+      state.revision = value;
+      state.pending = state.updated;
+      state.updated = false;
+      return state;
+    };
+    app.ClearBaseline = async (epoch, revision) => {
+      window.cleared = [epoch, revision];
+      state.cleared = true;
+      state.pending = false;
+    };
+    window.updatePreview(payload());
+  }, pair);
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const shot = (name) => page.screenshot({ path: join(evidence, 'review-' + name + '.png') });
+  const active = page.locator('.review-result[data-active=true]');
+  await button('3 处变更').waitFor();
+  await shot('reading');
+  await button('3 处变更').click();
+  await page.keyboard.press('j');
+  await active.getByText('深度访谈').waitFor();
+  assert.equal(await page.locator('.review-rail button').count(), 3);
+  await page.mouse.move(0, 0);
+  await shot('inline');
+  await button('对照').click();
+  await active.getByText('深度访谈').waitFor();
+  assert.equal(await page.locator('.review-spread table').count(), 2);
+  await shot('split');
+  for (const width of [800, 390]) {
+    await page.setViewportSize({ width, height: 780 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    await page.waitForFunction(
+      () => document.querySelector('[data-active=true]').getBoundingClientRect().bottom <= innerHeight - 30,
+    );
+    await shot('split-' + width);
+  }
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.evaluate(() => window.save());
+  await button('修订').click();
+  await active.getByText('深度访谈').waitFor();
+  await button('查看最新变化').click();
+  await button('查看最新变化').waitFor({ state: 'hidden' });
+  await active.getByText('151').waitFor();
+  await page.evaluate(() => window.save());
+  await button('标记已阅').click();
+  await page
+    .getByRole('alert')
+    .getByText(/未保存/)
+    .waitFor();
+  await button('标记已阅').click();
+  await button('1 处变更').waitFor();
+  assert.equal(await page.evaluate(() => window.marked), '2');
+  await button('修订').click();
+  await active.getByText('151').waitFor();
+  await active.getByText('152').waitFor();
+  await button('标记已阅').click();
+  await button('暂无变更').waitFor();
+  await button('清除基线').click();
+  await button('取消').click();
+  assert.equal(await page.evaluate(() => window.cleared), undefined);
+  await button('清除基线').click();
+  await button('确认清除').click();
+  await button('基线已清除').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.cleared), ['lecture', '3']);
+  console.log('PASS Stitch reading, inline, split, keyboard, latest, retry, mark and clear');
 }

@@ -26,7 +26,7 @@ function fragment(html: string) {
 	return dom;
 }
 
-function side(blocks: main.ReviewBlock[], range: SourceRange, source: string) {
+function side(blocks: main.ReviewBlock[], range: SourceRange, source: string[]) {
 	const root = element("div", undefined, "review-content");
 	if (!range.count) return root;
 	const selected = blocks.filter((b) => b.end >= range.start && b.start < range.start + range.count);
@@ -38,15 +38,7 @@ function side(blocks: main.ReviewBlock[], range: SourceRange, source: string) {
 			root.append(warning);
 		}
 		if (!block.html.trim()) {
-			root.append(
-				element(
-					"pre",
-					source
-						.split("\n")
-						.slice(block.start - 1, block.end)
-						.join("\n"),
-				),
-			);
+			root.append(element("pre", source.slice(block.start - 1, block.end).join("\n")));
 			continue;
 		}
 		const dom = fragment(block.html);
@@ -131,12 +123,17 @@ function pane(label: string, content: HTMLElement, cls: string) {
 	return section;
 }
 
-export function renderChange(pair: main.ReviewPair, change: ReviewChange, split: boolean, source: boolean) {
+function renderChange(
+	pair: main.ReviewPair,
+	change: ReviewChange,
+	split: boolean,
+	source: boolean,
+	old: string[],
+	latest: string[],
+) {
 	const result = element("div", undefined, "review-result");
-	const before = source
-		? element("pre", change.before.text)
-		: side(pair.baselineBlocks, change.before, pair.baseline);
-	const after = source ? element("pre", change.after.text) : side(pair.shownBlocks, change.after, pair.shown);
+	const before = source ? element("pre", change.before.text) : side(pair.baselineBlocks, change.before, old);
+	const after = source ? element("pre", change.after.text) : side(pair.shownBlocks, change.after, latest);
 	// An added or removed row still belongs to a table on the other side.
 	if (!source && change.kind !== "replace") {
 		const insert = change.kind === "insert";
@@ -172,4 +169,171 @@ export function renderChange(pair: main.ReviewPair, change: ReviewChange, split:
 	}
 	result.append(body);
 	return result;
+}
+
+// Only lists and ordinary code can be sliced safely. Project the enclosing
+// paragraph/table boundaries onto both documents through unchanged lines.
+function groups(pair: main.ReviewPair, changes: ReviewChange[], source: boolean) {
+	const result: { first: number; last: number; lead: number; tail: number }[] = [];
+	for (const [i, c] of changes.entries()) {
+		let lead = 0,
+			tail = 0;
+		function include(blocks: main.ReviewBlock[], r: SourceRange) {
+			function cover(start: number, end: number) {
+				if (end < r.start || start >= r.start + r.count) return;
+				lead = Math.max(lead, r.start - start);
+				tail = Math.max(tail, end + 1 - r.start - r.count);
+			}
+			for (const b of blocks) {
+				if (b.end < r.start || b.start >= r.start + r.count) continue;
+				if (b.html.startsWith("<pre><code") && !b.html.includes("language-mermaid")) continue;
+				const items = b.items;
+				if (items) items.forEach((start, i) => cover(start, (items[i + 1] ?? b.end + 1) - 1));
+				else cover(b.start, b.end);
+			}
+		}
+		if (!source) {
+			include(pair.baselineBlocks, c.before);
+			include(pair.shownBlocks, c.after);
+		}
+		const prev = result.at(-1);
+		if (prev) {
+			const last = changes[prev.last].after;
+			const gap = c.after.start - last.start - last.count;
+			if (prev.tail + lead > gap) {
+				prev.last = i;
+				prev.tail = tail;
+				continue;
+			}
+		}
+		result.push({ first: i, last: i, lead, tail });
+	}
+	return result;
+}
+
+// Unchanged lines between edits stay aligned in a single scrolling grid.
+// Tables, quotes and paragraphs already appear whole in the changed row.
+function context(blocks: main.ReviewBlock[], lines: string[], start: number, end: number, source: boolean) {
+	const rows: { line: number; node: HTMLElement }[] = [];
+	if (end <= start) return rows;
+	if (source) {
+		rows.push({ line: start, node: element("pre", lines.slice(start - 1, end - 1).join("\n")) });
+		return rows;
+	}
+	for (const b of blocks) {
+		if (b.end < start || b.start >= end) continue;
+		const line = Math.max(start, b.start);
+		const stop = Math.min(end, b.end + 1);
+		const partial = line !== b.start || stop !== b.end + 1;
+		if (partial && !b.items) {
+			if (!b.html.startsWith("<pre><code") || b.html.includes("language-mermaid")) continue;
+			const code = fragment(b.html).querySelector("code");
+			if (!code) continue;
+			const offset = lines[b.start - 1]?.match(/^ {0,3}(`{3,}|~{3,})/) ? 1 : 0;
+			const text = code.textContent
+				?.split("\n")
+				.slice(Math.max(0, line - b.start - offset), stop - b.start - offset)
+				.join("\n");
+			if (text) rows.push({ line, node: element("pre", text) });
+			continue;
+		}
+		const text = lines.slice(line - 1, stop - 1).join("\n");
+		const node = side([b], { start: line, count: stop - line, text, heading: "" }, lines);
+		rows.push({ line, node });
+	}
+	return rows;
+}
+
+export function renderDocument(
+	pair: main.ReviewPair,
+	changes: ReviewChange[],
+	split: boolean,
+	source: boolean,
+) {
+	const dom = document.createDocumentFragment();
+	const old = pair.baseline.split("\n"),
+		latest = pair.shown.split("\n");
+	let left = 1,
+		right = 1;
+	const targets: HTMLElement[] = [];
+	function gap(endLeft: number, endRight: number) {
+		const next = context(pair.shownBlocks, latest, right, endRight, source);
+		const prev = split ? context(pair.baselineBlocks, old, left, endLeft, source) : [];
+		for (let i = 0; i < Math.max(prev.length, next.length); i++) {
+			if (!split) {
+				dom.append(next[i].node);
+				continue;
+			}
+			const row = element("div", undefined, "review-columns");
+			for (const item of [prev[i], next[i]]) {
+				const cell = element("div", undefined, "review-pane");
+				if (item) {
+					cell.dataset.line = String(item.line);
+					cell.append(item.node);
+				}
+				row.append(cell);
+			}
+			dom.append(row);
+		}
+	}
+	const anchors: (HTMLElement | undefined)[] = [];
+	for (const { first, last, lead, tail } of groups(pair, changes, source)) {
+		const change = changes[first];
+		function range(key: "before" | "after", lines: string[]) {
+			const begin = change[key],
+				end = changes[last][key];
+			if (first === last && !lead && !tail) return begin;
+			const start = begin.start - lead;
+			const count = end.start + end.count + tail - start;
+			return { ...begin, start, count, text: lines.slice(start - 1, start - 1 + count).join("\n") };
+		}
+		const before = range("before", old),
+			after = range("after", latest);
+		gap(before.start, after.start);
+		const row = renderChange(
+			pair,
+			{ ...change, before, after, kind: before.count && after.count ? "replace" : change.kind },
+			split,
+			source,
+			old,
+			latest,
+		);
+		for (const [cls, r] of [
+			["before", before],
+			["after", after],
+		] as const) {
+			const pane = row.querySelector<HTMLElement>(".is-" + cls);
+			if (pane && r.count) pane.dataset.line = String(r.start);
+		}
+		dom.append(row);
+		for (let i = first; i <= last; i++) {
+			targets.push(row);
+			if (first === last) continue;
+			const c = changes[i];
+			const marks = row.querySelectorAll<HTMLElement>(c.after.count ? "ins.review-edit" : "del.review-edit");
+			const line = c.after.count ? c.after.start - after.start : c.before.start - before.start;
+			// Never attribute a later visible edit to a source-only change.
+			const anchor = Array.from(marks).find((mark) => {
+				const range = document.createRange();
+				range.selectNodeContents(mark.closest(".review-content")!);
+				range.setEndBefore(mark);
+				const offset = range.toString().split("\n").length - 1;
+				return offset >= line && offset < line + (c.after.count || c.before.count);
+			});
+			if (anchor) anchors[i] = anchor;
+			else {
+				const warning = element(
+					"p",
+					"第 " + (c.after.count ? c.after.start : c.before.start) + " 行变化请切换到源码核查。",
+					"review-warning",
+				);
+				row.append(warning);
+				anchors[i] = warning;
+			}
+		}
+		left = before.start + before.count;
+		right = after.start + after.count;
+	}
+	gap(old.length + 1, latest.length + 1);
+	return { dom, targets, anchors };
 }

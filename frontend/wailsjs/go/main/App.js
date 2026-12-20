@@ -70,6 +70,10 @@ export function ResolveWikiLink(arg1) {
   return window['go']['main']['App']['ResolveWikiLink'](arg1);
 }
 
+export function ReviewSources(arg1) {
+  return window['go']['main']['App']['ReviewSources'](arg1);
+}
+
 export function SetAutoUpdateEnabled(arg1) {
   return window['go']['main']['App']['SetAutoUpdateEnabled'](arg1);
 }
