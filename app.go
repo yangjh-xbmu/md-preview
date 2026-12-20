@@ -474,7 +474,9 @@ func NewApp(cfg config) (*App, error) {
 // so we can call the runtime methods.
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
-	go a.watchForChanges()
+	go a.watchForChanges(ctx, func(payload PreviewPayload) {
+		runtime.EventsEmit(ctx, "markdown-updated", payload)
+	})
 	a.startUpdateCheckIfEnabled()
 }
 
@@ -728,10 +730,7 @@ func (a *App) ExportHTMLWithDialog() (string, error) {
 	return saved, nil
 }
 
-func (a *App) watchForChanges() {
-	emit := func(payload PreviewPayload) {
-		runtime.EventsEmit(a.ctx, "markdown-updated", payload)
-	}
+func (a *App) watchForChanges(ctx context.Context, emit func(PreviewPayload)) {
 	if !a.cfg.Watch {
 		a.refresh("", emit)
 		return
@@ -742,7 +741,7 @@ func (a *App) watchForChanges() {
 		select {
 		case <-ticker.C:
 			a.refresh("", emit)
-		case <-a.ctx.Done():
+		case <-ctx.Done():
 			return
 		}
 	}
