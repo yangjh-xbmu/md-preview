@@ -15,9 +15,8 @@ import (
 )
 
 func TestReviewStates(t *testing.T) {
-	s := snapshot{PID: 1, Window: 2, Title: lectureName, Elements: []element{
-		{Role: "AXButton", Label: "标记已阅", Token: "mark"},
-		{Role: "AXButton", Label: "源码", Token: "source"},
+	s := snapshot{PID: 1, Window: 2, Title: lectureName + " · 第 2 处，共 3 处", Elements: []element{
+
 		{Role: "AXStaticText", Token: "text", Label: "上次已阅"},
 		{Role: "AXStaticText", Token: "text", Label: "当前版本"},
 		{Role: "AXStaticText", Token: "text", Label: "修改 · 研究方法 · 原文 L7 新版 L7 · 第 2 处，共 3 处"},
@@ -28,7 +27,7 @@ func TestReviewStates(t *testing.T) {
 	if !step.ready(s) {
 		t.Fatal("missing split state")
 	}
-	for _, i := range []int{0, 2, 3, 4, 5, 6} {
+	for _, i := range []int{0, 1, 2, 3, 4} {
 		bad := s
 		bad.Elements = append([]element(nil), s.Elements...)
 		bad.Elements[i].Label = "旧状态"
@@ -36,7 +35,7 @@ func TestReviewStates(t *testing.T) {
 			t.Errorf("missing element %d accepted", i)
 		}
 	}
-	s.Elements[4].Label = "第 2 处，共 30 处"
+	s.Elements[2].Label = "第 2 处，共 30 处"
 	if step.ready(s) {
 		t.Fatal("partial count accepted")
 	}
@@ -89,22 +88,21 @@ func fixtureReview(t *testing.T) string {
 		add := func(role, label string) {
 			s.Elements = append(s.Elements, element{Role: role, Label: label, Token: "ax-" + label})
 		}
-		add("AXButton", step.button)
-		if step.name == "previous" {
-			add("AXButton", "02 研究方法 · 修改 问卷调查 → 深度访谈")
-		}
-		switch step.name {
-		case "frozen":
-			add("AXStaticText", "上次已阅")
-			add("AXButton", "查看最新变化")
-		case "return":
-			add("AXButton", "查看最新变化")
-		}
-		if step.button == "查看最新变化" {
-			add("AXButton", "标记已阅")
-		}
-		if i+1 < len(steps) {
-			add("AXButton", steps[i+1].action)
+		switch step.button {
+		case "确认清除":
+			add("AXButton", "确认清除")
+			add("AXButton", "取消")
+		case "标记已阅", "查看最新变化":
+			s.Title += " · " + step.text[0]
+			if step.name == "frozen" || step.name == "return" || step.name == "newer" {
+				s.Title += " · 有新版本"
+			}
+			if step.name == "frozen" {
+				add("AXStaticText", "上次已阅")
+			}
+		case "暂无变更", "清除基线":
+		default:
+			s.Title += " · " + step.button
 		}
 		for _, text := range step.text {
 			add("AXStaticText", text)
@@ -116,7 +114,7 @@ func fixtureReview(t *testing.T) string {
 				t.Fatal(err)
 			}
 			route := "accessibility"
-			if tool != "click" {
+			if tool == "press_key" {
 				route = "keyboard"
 			}
 			writeJSON(t, dir, step.name+"-action", map[string]any{"tool": tool, "request": params, "response": map[string]any{"delivery": map[string]string{"mode": "background"}, "route": route, "effect": "unverifiable"}})
@@ -147,7 +145,7 @@ func fixtureReview(t *testing.T) string {
 					menu.Elements = append(menu.Elements, element{Role: "AXMenuItem", Label: option, Value: value})
 				}
 				writeJSON(t, dir, "theme-"+theme, menu)
-				if err := os.WriteFile(filepath.Join(dir, "theme-"+theme+".png"), buf.Bytes(), 0600); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, "theme-"+theme+".png"), themePNG(t, theme), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -179,10 +177,10 @@ func TestReviewEvidence(t *testing.T) {
 		{"foreground keyboard", "previous-action.json", "background", "foreground"},
 		{"refused key", "exit-action.json", "unverifiable", "refused"},
 		{"coordinate click", "pending-action.json", "accessibility", "mouse"},
-		{"missing update button", "frozen.json", "查看最新变化", "旧按钮"},
+		{"wrong menu command", "latest-action.json", "查看最新变化", "标记已阅"},
 		{"missing split heading", "source.json", "上次已阅", "已阅"},
 		{"missing review theme", "theme-Light.json", "", ""},
-		{"missing card", "previous.json", "问卷调查", "旧"},
+		{"wrong navigation", "second-action.json", "下一处", "上一处"},
 		{"missing hint", "frozen.json", "有新版本", "已更新"},
 		{"changed source", "pending-disk.json", "152", "150"},
 		{"marked unseen", "pending-disk.json", "150", "152"},
@@ -251,7 +249,7 @@ func TestReviewActionTarget(t *testing.T) {
 	t.Setenv("REQUEST", filepath.Join(dir, "request.json"))
 	if err := os.WriteFile(filepath.Join(dir, "cua-driver"), []byte(`#!/bin/sh
 printf '%s' "$3" >"$REQUEST"
-if [ "$2" = click ]; then
+if [ "$2" = click ] || [ "$2" = invoke_menu ]; then
  echo '{"route":"accessibility","delivery":{"mode":"background"},"effect":"unverifiable"}'
 else
  echo '{"route":"keyboard","delivery":{"mode":"background"},"effect":"unverifiable"}'
@@ -280,7 +278,7 @@ fi
 		} else if p["delivery_mode"] != "background" || p["x"] != nil || p["y"] != nil {
 			t.Fatal(p)
 		}
-		if name == "pending" && p["element_token"] != "local" {
+		if name == "pending" && fmt.Sprint(p["path"]) != "[审阅 标记已阅]" {
 			t.Fatal(p)
 		}
 		if strings.HasPrefix(step.action, "key:") && p["key"] != strings.TrimPrefix(step.action, "key:") {

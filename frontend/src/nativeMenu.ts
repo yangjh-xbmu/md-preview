@@ -1,0 +1,29 @@
+import { useLayoutEffect, useRef } from "react";
+import { Events } from "/wails/runtime.js";
+
+type Command = { run: () => void; enabled?: boolean; checked?: boolean };
+let revision = Date.now();
+
+export function useNativeMenu(group: "app" | "review", commands: Record<string, Command>) {
+	const current = useRef(commands);
+	useLayoutEffect(() => { current.current = commands; });
+	function dispatch(id: string) {
+		const command = current.current[id];
+		if (command?.run && command.enabled !== false && !document.querySelector("dialog[open]")) command.run();
+	}
+	const items = Object.fromEntries(Object.entries(commands).map(([id, { enabled = true, checked = false }]) =>
+		[id, { enabled, checked }]));
+	const state = JSON.stringify(items);
+	useLayoutEffect(() => {
+		const publish = () => void Events.Emit("menu-state", JSON.stringify({ group, revision: ++revision, items }));
+		const off = Events.On("menu-command", event => {
+			const command = current.current[String(event.data)];
+			if (!command?.run || command.enabled === false) return;
+			dispatch(String(event.data));
+			publish();
+		});
+		publish();
+		return off;
+	}, [group, state]);
+	return dispatch;
+}

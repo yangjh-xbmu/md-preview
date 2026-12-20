@@ -37,6 +37,7 @@ import "prismjs/themes/prism.css";
 import "prismjs/plugins/line-numbers/prism-line-numbers";
 import "prismjs/plugins/line-numbers/prism-line-numbers.css";
 import "./App.css";
+import { useNativeMenu } from "./nativeMenu";
 import Review from "./Review";
 import type * as main from "../bindings/github.com/yangjh-xbmu/md-preview/models";
 import FrontmatterTable from "./FrontmatterTable";
@@ -84,12 +85,6 @@ function isExternalHref(href: string): boolean {
 	const normalized = href.trim().toLowerCase();
 	return normalized.startsWith("http://") || normalized.startsWith("https://") || normalized.startsWith("mailto:");
 }
-
-const themeLabels: Record<ThemeName, string> = {
-	"github-light": "Light",
-	"github-dark": "Dark",
-	"github-sepia": "Sepia",
-};
 
 const initialUpdateStatus: UpdateStatus = {
 	state: "idle",
@@ -187,16 +182,13 @@ function App() {
 	});
 	const [toc, setToc] = useState<TocItem[]>([]);
 	const [tocVisible, setTocVisible] = useState(true);
-	const [fullscreen, setFullscreen] = useState(false);
 	const [actionMessage, setActionMessage] = useState("");
 	const [autoUpdateEnabled, setAutoUpdateEnabledState] = useState(true);
 	const [updateStatus, setUpdateStatus] = useState<UpdateStatus>(initialUpdateStatus);
-	const [menuOpen, setMenuOpen] = useState(false);
+	const [reviewMode, setReviewMode] = useState("阅读");
 	const navHistory = useRef<string[]>([]);
 	const navIndex = useRef(-1);
 	const previewRef = useRef<HTMLDivElement | null>(null);
-	const menuRef = useRef<HTMLDivElement | null>(null);
-
 	const lastSequence = useRef(0);
 	const pendingHistory = useRef<{ path: string; index: number } | null>(null);
 	const applyPayload = (next: PreviewPayload) => {
@@ -275,19 +267,6 @@ function App() {
 				setUpdateStatus(nextStatus);
 			}
 		};
-		const syncFullscreenState = async () => {
-			try {
-				const isFullscreen = await Window.IsFullscreen();
-				if (mounted) {
-					setFullscreen(isFullscreen);
-				}
-			} catch {
-				if (mounted) {
-					setFullscreen(false);
-				}
-			}
-		};
-
 		loadInitial();
 		void (async () => {
 			try {
@@ -306,7 +285,6 @@ function App() {
 				}
 			}
 		})();
-		void syncFullscreenState();
 		Events.On("markdown-updated", event => handleUpdate(event.data));
 		Events.On("theme-changed", event => handleThemeChange(event.data));
 		Events.On("status-message", event => handleStatusMessage(event.data));
@@ -325,7 +303,7 @@ function App() {
 	useEffect(() => {
 		const onDrop = (paths: string[]) => {
 			const first = paths && paths[0] ? paths[0].trim() : "";
-			if (!first) {
+			if (!first || document.querySelector(".review-shell[data-reviewing=true], dialog[open]")) {
 				return;
 			}
 			void loadFromPath(first);
@@ -362,22 +340,16 @@ function App() {
 	}, []);
 
 	useEffect(() => {
-		const onDocumentPointerDown = (event: PointerEvent) => {
-			if (!menuRef.current || menuRef.current.contains(event.target as Node)) {
-				return;
-			}
-			setMenuOpen(false);
-		};
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (document.querySelector(".review-shell[data-reviewing=true], .review-shell dialog[open]")) {
+			if (document.querySelector("dialog[open]")) return;
+			if (document.querySelector(".review-shell[data-reviewing=true]")) {
+				if (event.ctrlKey && navigator.platform.startsWith("Mac") && event.key.toLowerCase() === "t") {
+					event.preventDefault();
+					dispatch("目录");
+				}
 				if ((event.ctrlKey || event.metaKey) && ["p", "s", "o"].includes(event.key.toLowerCase())) event.preventDefault();
 				return;
 			}
-			if (event.key === "Escape") {
-				setMenuOpen(false);
-				return;
-			}
-
 			if (isFullscreenShortcut(event)) {
 				event.preventDefault();
 				void toggleFullscreen();
@@ -420,29 +392,18 @@ function App() {
 				}
 				return;
 			}
-			if (key === "o") {
+			const command = ({ o: "打开", s: "导出", p: "打印", t: "目录" } as Record<string,string>)[key];
+			if (command) {
 				event.preventDefault();
-				void openMarkdownFile();
-			}
-			if (key === "s") {
-				event.preventDefault();
-				void exportHtml();
-			}
-			if (key === "p") {
-				event.preventDefault();
-				printToPdf();
-			}
-			if (key === "t") {
-				event.preventDefault();
-				toggleToc();
+				// Wails binds Command on macOS. Control is a separate shortcut there.
+				if (navigator.platform.startsWith("Mac") && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey)
+					dispatch(command);
 			}
 		};
 
-		document.addEventListener("pointerdown", onDocumentPointerDown);
 		window.addEventListener("keydown", onKeyDown);
 
 		return () => {
-			document.removeEventListener("pointerdown", onDocumentPointerDown);
 			window.removeEventListener("keydown", onKeyDown);
 		};
 	});
@@ -605,7 +566,6 @@ function App() {
 	};
 
 	const openMarkdownFile = async () => {
-		setMenuOpen(false);
 		try {
 			const next = await OpenMarkdownFile();
 			applyPayload(next);
@@ -616,7 +576,6 @@ function App() {
 	};
 
 	const exportHtml = async () => {
-		setMenuOpen(false);
 		try {
 			const saved = await ExportHTMLWithDialog();
 			if (saved) {
@@ -629,7 +588,6 @@ function App() {
 	};
 
 	const printToPdf = () => {
-		setMenuOpen(false);
 		document.documentElement.classList.add("printing");
 		PrintPreview();
 		document.documentElement.classList.remove("printing");
@@ -637,7 +595,6 @@ function App() {
 	};
 
 	const toggleToc = () => {
-		setMenuOpen(false);
 		setTocVisible((current) => {
 			const next = !current;
 			setActionMessage(next ? "Table of Contents shown." : "Table of Contents hidden.");
@@ -646,27 +603,19 @@ function App() {
 	};
 
 	const toggleFullscreen = async () => {
-		setMenuOpen(false);
 		try {
 			const isFullscreen = await Window.IsFullscreen();
 			if (isFullscreen) {
 				Window.UnFullscreen();
-				setFullscreen(false);
 				setActionMessage("Exited full screen.");
 				return;
 			}
 
 			Window.Fullscreen();
-			setFullscreen(true);
 			setActionMessage("Entered full screen.");
 		} catch {
 			setActionMessage("Failed to toggle full screen.");
 		}
-	};
-
-	const selectTheme = (nextTheme: ThemeName) => {
-		setMenuOpen(false);
-		setTheme(nextTheme);
 	};
 
 	const toggleAutoUpdate = async () => {
@@ -701,6 +650,31 @@ function App() {
 		}
 	};
 
+	useEffect(() => {
+		if (!actionMessage) return;
+		const timer = window.setTimeout(() => setActionMessage(""), 4000);
+		return () => window.clearTimeout(timer);
+	}, [actionMessage]);
+
+	const reading = !payload.review?.epoch || reviewMode === "阅读";
+	const canToggleToc = reading || reviewMode !== "对照";
+	const loaded = !!payload.filePath && !payload.error && !busy;
+	const dispatch = useNativeMenu("app", {
+		打开: { run: openMarkdownFile, enabled: reading },
+		导出: { run: exportHtml, enabled: reading && loaded },
+		打印: { run: printToPdf, enabled: reading && loaded },
+		目录: { run: toggleToc, enabled: canToggleToc, checked: tocVisible && canToggleToc },
+		全屏: { run: toggleFullscreen },
+		Light: { run: () => setTheme("github-light"), checked: theme === "github-light" },
+		Dark: { run: () => setTheme("github-dark"), checked: theme === "github-dark" },
+		Sepia: { run: () => setTheme("github-sepia"), checked: theme === "github-sepia" },
+		后退: { run: () => navigateHistory(-1), enabled: reading && navIndex.current > 0 },
+		前进: { run: () => navigateHistory(1), enabled: reading && navIndex.current + 1 < navHistory.current.length },
+		自动更新: { run: toggleAutoUpdate, checked: autoUpdateEnabled },
+		检查更新: { run: checkForUpdates, enabled: updateStatus.state !== "checking" },
+		重启安装: { run: installStagedUpdate, enabled: reading && updateStatus.state === "ready" },
+	});
+
 	const showToc = toc.length > 0 && tocVisible;
 	const paper = (
 		<>
@@ -711,109 +685,9 @@ function App() {
 
 	return (
 		<div className={`min-h-screen transition-colors duration-200 md-preview-root theme-shell-${theme}`}>
-			<div ref={menuRef} className="md-floating-menu">
-				<button
-					type="button"
-					className="md-menu-trigger"
-					aria-haspopup="menu"
-					aria-expanded={menuOpen}
-					onClick={() => setMenuOpen((current) => !current)}
-				>
-					Menu
-				</button>
-
-				{menuOpen ? (
-					<div className="md-menu-popover" role="menu">
-						<div className="md-menu-section">
-							<p className="md-menu-label">File</p>
-							<button type="button" role="menuitem" className="md-menu-item" onClick={openMarkdownFile}>
-								<span>Open Markdown</span>
-								<kbd>Ctrl O</kbd>
-							</button>
-							<button type="button" role="menuitem" className="md-menu-item" onClick={exportHtml}>
-								<span>Export HTML</span>
-								<kbd>Ctrl S</kbd>
-							</button>
-							<button type="button" role="menuitem" className="md-menu-item" onClick={printToPdf}>
-								<span>Print / PDF</span>
-								<kbd>Ctrl P</kbd>
-							</button>
-						</div>
-
-						<div className="md-menu-section">
-							<p className="md-menu-label">View</p>
-							<button type="button" role="menuitem" className="md-menu-item" onClick={toggleToc}>
-								<span>{tocVisible ? "Hide TOC" : "Show TOC"}</span>
-								<kbd>Ctrl T</kbd>
-							</button>
-							<button type="button" role="menuitem" className="md-menu-item" onClick={toggleFullscreen}>
-								<span>{fullscreen ? "Exit Full Screen" : "Full Screen"}</span>
-								<kbd>F11 / ⌥F11</kbd>
-							</button>
-								<button type="button" role="menuitem" className="md-menu-item" onClick={() => { setMenuOpen(false); void navigateHistory(-1); }}>
-									<span>Back</span>
-									<kbd>Alt ←</kbd>
-								</button>
-								<button type="button" role="menuitem" className="md-menu-item" onClick={() => { setMenuOpen(false); void navigateHistory(1); }}>
-									<span>Forward</span>
-									<kbd>Alt →</kbd>
-								</button>
-						</div>
-
-						<div className="md-menu-section">
-							<p className="md-menu-label">Theme</p>
-							<div className="md-theme-grid">
-								{(["github-light", "github-dark", "github-sepia"] as ThemeName[]).map((item) => (
-									<button
-										key={item}
-										type="button"
-										role="menuitemradio"
-										aria-checked={theme === item}
-										className={`md-theme-choice ${theme === item ? "is-active" : ""}`}
-										onClick={() => selectTheme(item)}
-									>
-										<span className={`md-theme-swatch ${item}`} />
-										<span>{themeLabels[item]}</span>
-									</button>
-								))}
-							</div>
-						</div>
-
-						<div className="md-menu-section">
-							<p className="md-menu-label">Updates</p>
-							<button
-								type="button"
-								role="menuitemcheckbox"
-								aria-checked={autoUpdateEnabled}
-								className="md-menu-item"
-								onClick={toggleAutoUpdate}
-							>
-								<span>Auto Updates</span>
-								<span className={`md-update-pill ${autoUpdateEnabled ? "is-on" : "is-off"}`}>
-									{autoUpdateEnabled ? "On" : "Off"}
-								</span>
-							</button>
-							<button type="button" role="menuitem" className="md-menu-item" onClick={checkForUpdates}>
-								<span>Check Updates</span>
-								<span className="md-update-pill">{updateStatus.state === "checking" ? "..." : "Now"}</span>
-							</button>
-							{updateStatus.state === "ready" ? (
-								<button type="button" role="menuitem" className="md-menu-item" onClick={installStagedUpdate}>
-									<span>Restart to Install</span>
-									<span className="md-update-pill is-on">Ready</span>
-								</button>
-							) : null}
-							<div className={`md-update-status is-${updateStatus.state}`}>
-								{updateStatus.message || "Automatic updates are enabled."}
-							</div>
-						</div>
-					</div>
-				) : null}
-			</div>
-
 			<div className="mx-auto flex max-w-[1400px] flex-col gap-3 p-4">
-				{!payload.review?.epoch && (busy || actionMessage) ? (
-					<div className="md-preview-status md-preview-subtle">
+				{busy || actionMessage ? (
+					<div className="md-preview-status md-preview-panel" role="status">
 						{busy ? statusUnknown : actionMessage}
 					</div>
 				) : null}
@@ -826,8 +700,8 @@ function App() {
 
 				{payload.review?.epoch ? (
 					<Review key={payload.review.epoch} status={payload.review} theme={theme}
-						message={busy ? statusUnknown : actionMessage} filePath={payload.filePath} version={payload.version} onPayload={applyPayload}
-						tocVisible={tocVisible} toggleToc={toggleToc}>
+						filePath={payload.filePath} version={payload.version} onPayload={applyPayload}
+						tocVisible={tocVisible} onMode={setReviewMode}>
 						{paper}
 					</Review>
 				) : (
@@ -838,7 +712,7 @@ function App() {
 
 						{showToc ? (
 							<aside className="md-preview-toc md-preview-panel">
-								<h2 className="mb-3 text-sm font-semibold">Table of Contents</h2>
+								<h2 className="mb-3 text-sm font-semibold">目录</h2>
 								<nav aria-label="Table of contents">
 									<ul className="space-y-1">
 										{toc.map((item) => (

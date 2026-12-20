@@ -133,12 +133,12 @@ func reviewInstance(tmp, dir, file, home, cfg string, steps []reviewStep, phase 
 			}
 		}
 		if step.name == "reading" {
-			if err = verifyThemes(dir, params, step.ready); err != nil {
+			if err = verifyThemes(tmp, dir, params, step.ready); err != nil {
 				return err
 			}
 		}
 		prev, err = capture(dir, step.name, params, func(s snapshot) bool {
-			return step.ready(s) && s.token("AXStaticText", "THEME") == ""
+			return step.ready(s)
 		})
 		if err != nil {
 			return err
@@ -186,12 +186,22 @@ func (step reviewStep) request(prev snapshot) (string, map[string]any, error) {
 	case strings.HasPrefix(step.action, "key:"):
 		tool = "press_key"
 		p["key"] = strings.TrimPrefix(step.action, "key:")
-	default:
+	case step.action == "取消" || step.action == "确认清除":
 		token := prev.button(step.action)
 		if token == "" {
 			return "", nil, fmt.Errorf("missing AX control %s", step.action)
 		}
 		p["element_token"] = token
+	default:
+		if prev.PID <= 0 || prev.Window <= 0 {
+			return "", nil, errors.New("missing review target")
+		}
+		tool = "invoke_menu"
+		label := step.action
+		if label == "清除基线" {
+			label = "清除本机基线…"
+		}
+		p["path"] = []string{"审阅", label}
 	}
 	if tool != "set_window_frame" {
 		p["delivery_mode"] = "background"

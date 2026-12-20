@@ -63,10 +63,10 @@ func reviewSteps() []reviewStep {
 		{"save3", "save", one, a, "1 处变更", []string{"样本为 150 人。"}},
 		{"save4", "save", two, a, "2 处变更", []string{"采用深度访谈。"}},
 		{"reading", "save", b, a, "3 处变更", []string{"每周使用 5 次。"}},
-		{"inline", "3 处变更", b, a, mark, []string{first, "120", "150"}},
+		{"inline", "修订", b, a, mark, []string{first, "120", "150"}},
 		{"next", "key:j", b, a, mark, []string{second, "问卷调查", "深度访谈"}},
 		{"previous", "key:k", b, a, mark, []string{first}},
-		{"second", "card", b, a, mark, []string{second}},
+		{"second", "下一处", b, a, mark, []string{second}},
 		{"split", "对照", b, a, mark, []string{second, "上次已阅", "当前版本", "问卷调查", "深度访谈"}},
 		{"narrow", "resize", b, a, mark, []string{second, "上次已阅", "当前版本"}},
 		{"source", "源码", b, a, mark, []string{second, "上次已阅", "采用问卷调查。", "采用深度访谈。"}},
@@ -75,9 +75,9 @@ func reviewSteps() []reviewStep {
 		{"return", "修订", c, a, mark, []string{second, "有新版本", "120", "150"}},
 		{"pending", mark, c, b, "1 处变更", []string{"样本为 152 人。"}},
 		{"restart", "start", c, b, "1 处变更", []string{"样本为 152 人。"}},
-		{"restored", "1 处变更", c, b, mark, []string{single, "150", "152"}},
+		{"restored", "修订", c, b, mark, []string{single, "150", "152"}},
 		{"exit", "key:escape", c, b, "1 处变更", nil},
-		{"again", "key:space", c, b, mark, []string{single}},
+		{"again", "修订", c, b, mark, []string{single}},
 		{"newer", "save", d, b, "查看最新变化", []string{single, "有新版本", "150", "152"}},
 		{"latest", "查看最新变化", d, b, mark, []string{single, "150", "155"}},
 		{"marked", mark, d, d, "暂无变更", []string{"样本为 155 人。"}},
@@ -90,14 +90,6 @@ func reviewSteps() []reviewStep {
 }
 
 func (s snapshot) button(label string) string {
-	if label == "card" {
-		for _, e := range s.Elements {
-			if e.Role == "AXButton" && strings.Contains(e.Label, "问卷调查") && strings.Contains(e.Label, "深度访谈") {
-				return e.Token
-			}
-		}
-		return ""
-	}
 	for _, role := range []string{"AXButton", "AXCheckBox", "AXToggleButton"} {
 		if t := s.token(role, label); t != "" {
 			return t
@@ -107,7 +99,7 @@ func (s snapshot) button(label string) string {
 }
 
 func (step reviewStep) ready(s snapshot) bool {
-	if s.PID <= 0 || s.Window <= 0 || s.Title != lectureName || s.button(step.button) == "" {
+	if s.PID <= 0 || s.Window <= 0 || strings.SplitN(s.Title, " · ", 2)[0] != lectureName {
 		return false
 	}
 	if step.name == "narrow" && s.Bounds.Width != 800 {
@@ -120,12 +112,25 @@ func (step reviewStep) ready(s snapshot) bool {
 		return false
 	}
 	reviewing := step.button == "标记已阅" || step.button == "查看最新变化"
-	if reviewing != (s.button("标记已阅") != "") {
+	if step.button == "确认清除" && s.button(step.button) == "" {
 		return false
+	}
+	if !reviewing {
+		if step.button == "暂无变更" || step.button == "确认清除" || step.button == "清除基线" {
+			if s.Title != lectureName {
+				return false
+			}
+		} else if s.Title != lectureName+" · "+step.button {
+			return false
+		}
 	}
 	if reviewing {
 		updating := step.name == "frozen" || step.name == "return" || step.name == "newer"
-		if updating != (s.button("查看最新变化") != "") {
+		title := lectureName + " · " + step.text[0]
+		if updating {
+			title += " · 有新版本"
+		}
+		if s.Title != title {
 			return false
 		}
 		split := step.name == "split" || step.name == "narrow" || step.name == "source" || step.name == "layout" || step.name == "frozen"
@@ -323,7 +328,7 @@ func (step reviewStep) checkAction(path string, prev snapshot) error {
 	if result.Delivery.Mode != "background" {
 		return errors.New("background delivery not established")
 	}
-	if (tool == "click") != (result.Route == "accessibility") {
+	if (tool == "click" || tool == "invoke_menu") != (result.Route == "accessibility") {
 		return errors.New("unexpected AX action route")
 	}
 	return nil

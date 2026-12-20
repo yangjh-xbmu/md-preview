@@ -30,22 +30,23 @@
 | --- | --- | --- | --- |
 | CLI、Markdown、安全过滤、图片 | `main.go`、`app.go`、`local_assets.go` | L0 执行 Go 测试和 vet，覆盖参数、BOM、脚注、路径与图片白名单 | 切换文档后旧图片 ID 必须失效 |
 | 审阅差异 | `review_diff.go`、`frontend/src/reviewDiff.ts` | L0 核对 Goldmark 正文标题、源码行号、连续变化组和五次保存，查看 `review-diff.log` | 两种布局共用同一份变化列表。行级超时显式报错，词级编辑距离超过 512 时保留整组原文。|
-| 007 原生审阅 | `scripts/verify/review*.go`、`focus.swift` | 专用 macOS 桌面运行 `-require-desktop`，回放 `-replay DIR`。核对 `review/` 的窗口树、截图、操作、磁盘记录和前台切换 | 旧证据缺审阅记录时无法通过完整回放。模拟样本只验证检查逻辑，不能证明原生控件角色和键盘投递 |
-| 007 日常审阅 | `frontend/tests/localReview.mjs`、`review_bridge_test.go` | 复用原生验收的 29 步，每步核对临时讲义和磁盘基线。Node 原子替换文件后等待 Go 每秒轮询，测试桥将匹配的事件交给 React。每次保存到目标界面可见须在 3 秒内，耗时见 `headless.log` 的 `Watch to UI`，关键状态见 `review-*.png` 和 `review-*.yaml` | 重开时重建 App 并重新加载页面。未覆盖原生事件传输、进程退出、原生 WebView 和读屏播报 |
+| 原生菜单 | `menu.go`、`frontend/src/nativeMenu.ts` | Go 建立原生条目并发送 menu-command。React 按 app、review 两组发送带序号的 menu-state，Go 在主线程忽略过期状态。 | Go 持有基线和快照，React 持有视图、目录、主题与当前变化。无头模拟无法验证平台快捷键投递。 |
+| 008 原生审阅 | `scripts/verify/review*.go`、`focus.swift` | 专用 macOS 桌面运行 `-require-desktop`，回放 `-replay DIR`。核对 `review/` 的窗口树、截图、操作、磁盘记录和前台切换 | 旧证据缺审阅记录时无法通过完整回放。模拟样本只验证检查逻辑，不能证明原生控件角色和键盘投递 |
+| 008 日常审阅 | `frontend/tests/localReview.mjs`、`review_bridge_test.go` | 复用原生验收的 29 步，每步核对临时讲义和磁盘基线。Node 原子替换文件后等待 Go 每秒轮询，测试桥将匹配的事件交给 React。每次保存到目标界面可见须在 3 秒内，耗时见 `headless.log` 的 `Watch to UI`，关键状态见 `review-*.png` 和 `review-*.yaml` | 重开时重建 App 并重新加载页面。未覆盖原生事件传输、进程退出、原生 WebView 和读屏播报 |
 | 审阅排版 | `frontend/tests/reviewBrowser.mjs` | 用 Go 生成的 `review-pair.json` 检查表格、代码、公式、图表和源码，检查外部请求 | 复杂排版样本使用模拟桥接 |
 | 快捷键、数学公式、Wiki 解析 | `keyboard.ts`、`app.go` | L0 编译并执行键盘测试，运行 KaTeX、MathML 和模拟库解析测试 | 真实 MyNotes 样本依赖特定 Windows 路径，缺失会跳过，见 tests.log |
 | 构建、Mermaid、导出 | `frontend/src`、`ExportHTML` | L0 运行 TypeScript、Vite 及现有导出测试 | 图表外观、打印对话框需专项实测 |
-| 主题选择 | `App.tsx` 的主题菜单 | L1 依次切换三个主题并回到初始主题，每次重开菜单核对唯一选中项。查看 `theme-*.json` 和同名截图 | macOS 的菜单单选项由 AXValue 表示选中状态。键盘焦点和读屏播报需单独检查 |
+| 主题选择 | `menu.go`、`nativeMenu.ts` | L1 依次切换三个主题并回到初始主题，每次读取系统菜单核对唯一选中项。查看 `theme-*.json` 和同名截图 | macOS 用进程菜单的 AXMenuItemMarkChar 判定单选状态。键盘焦点和读屏播报需单独检查 |
 | 自动更新 | `update.go` | L0 运行更新测试，使用本地响应和测试文件 | 不覆盖真实安装替换。L1 使用临时设置关闭启动检查 |
 | 桌面加载与 Wiki 跳转 | `Wiki-Demo.md` 的 README 链接 | L1 新打包 macOS 应用，CUA 读取菜单、中文标题和链接，按角色与名称点击，等同一窗口显示 README 标题与正文 | 首次无障碍树可能只有外壳；点击回执可能为 `unverifiable`，必须回读 |
-| 无窗口 UI | `frontend/tests/headless.mjs` | 加载正式构建、模拟 Wails 接口，切换主题、Esc 关闭菜单、Wiki 点击和返回。查看 ui-*.yaml 和 ui-*.png | 主题和 Wiki 使用模拟接口。不会连接用户浏览器或启动 Wails |
+| 无窗口 UI | `frontend/tests/headless.mjs` | 加载正式构建、模拟 Wails 接口，模拟原生菜单命令、核对三主题、Wiki 点击和返回。查看 ui-*.yaml 和 ui-*.png | 主题和 Wiki 使用模拟接口。不会连接用户浏览器或启动 Wails |
 | 原生证据 | `scripts/verify` | L2 校验三种主题唯一选中项、Wiki 跳转、无障碍点击路径、进程窗口、PNG 解码及尺寸。用 `go test ./scripts/verify` 回放正反例 | 视觉质量需查看图片。Windows 尚未接入原生验收 |
 
 基础检查用 `-offline`。已有原生证据用 `-replay DIR`，该入口不构建、不启动 GUI，只核对保存的记录。两者和默认无窗口检查均不能证明当前版本的原生桌面行为。
 
 原生验收用 `-require-desktop`，仅限操作员已标记的专用 macOS 测试桌面，需 Swift 编译器、macOS 打包工具、CUA Driver 及辅助功能和录屏权限。专用环境由操作员预设 `MD_PREVIEW_ISOLATED_DESKTOP=1`。该标记声明已有隔离，无法创建隔离。Wails 启动可能主动激活窗口，后台点击也无法防止启动抢焦点。共享桌面禁止设置此标记。临时构建复用前端输出和仓库内绑定，改动 Go 绑定时另做常规 Wails 构建并审查生成差异。
 
-007 验收在临时 HOME 中用 `--review --watch` 打开合成讲义。核对五次保存得到三处净变化，J、K、卡片和视图切换保持定位，窄窗为 800 点。冻结 150 人时写入 152 人，确认后磁盘基线仍为 150 人，重启保留一处变化。Esc 后按空格重入，更新到 155 人后核对查看最新变化、标记已阅、取消、确认清除和再次重启。结束使用定向中断，仅验证重启后的持久化。独立核对三种主题和窄窗截图中的遮挡、截断及对齐。
+008 验收在临时 HOME 中用 `--review --watch` 打开合成讲义。核对五次保存得到三处净变化，J、K、菜单导航和视图切换保持定位，窄窗为 800 点。冻结 150 人时写入 152 人，确认后磁盘基线仍为 150 人，重启保留一处变化。Esc 后从菜单重入，更新到 155 人后核对查看最新变化、标记已阅、取消、确认清除和再次重启。结束使用定向中断，仅验证重启后的持久化。独立核对三种主题和窄窗截图中的遮挡、截断及对齐。
 
 `review/focus.log` 记录审阅启动前、激活事件及末尾的前台进程号。出现前台变化时单独报告，功能通过不代表可在共享桌面运行。未覆盖 VoiceOver 播报及原生菜单退出。历史截图仅限本机复核，不上传。
 
