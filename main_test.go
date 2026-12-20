@@ -888,7 +888,7 @@ func TestStateSignatureIsDeterministic(t *testing.T) {
 	a := stateSignature(payload)
 	b := stateSignature(payload)
 	if a != b {
-		t.Fatalf("state signature changed unexpectedly: %s != %s", a, b)
+		t.Fatalf("state signature changed unexpectedly: %v != %v", a, b)
 	}
 }
 

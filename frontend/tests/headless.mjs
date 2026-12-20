@@ -109,12 +109,18 @@ try {
   }));
   await heading('Recovered');
   assert.equal(await page.getByText('Read failed', { exact: true }).count(), 0);
+  await page.evaluate(() => window.updatePreview({
+    sequence: 102, filePath: '/README.md', html: '<h1>Still readable</h1>',
+    review: { error: 'Damaged baseline' },
+  }));
+  await heading('Still readable');
+  await page.getByRole('alert').filter({ hasText: 'Damaged baseline' }).waitFor();
   await page.goto('https://preview.invalid/?slow');
   await page.getByText('Backend did not respond', { exact: false }).waitFor();
   await page.evaluate(() => window.finishLoad());
   await heading('Wiki 演示');
   assert.deepEqual(errors, []);
-  console.log('PASS: three themes, Escape, Wiki navigation, failed back and retry, out-of-order updates, read recovery and late initial load');
+  console.log('PASS: three themes, Escape, Wiki navigation, failed back and retry, out-of-order updates, read recovery, baseline error and late initial load');
 } finally {
   await browser.close();
 }

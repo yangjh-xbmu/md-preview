@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/FurqanSoftware/goldmark-katex"
 	"github.com/microcosm-cc/bluemonday"
@@ -33,13 +34,15 @@ import (
 )
 
 type PreviewPayload struct {
-	FilePath    string `json:"filePath"`
-	Sequence    uint64 `json:"sequence"`
-	HTML        string `json:"html"`
-	Version     string `json:"version"`
-	RenderedAt  string `json:"renderedAt"`
-	Error       string `json:"error,omitempty"`
-	Frontmatter any    `json:"frontmatter,omitempty"`
+	source      string
+	Review      *ReviewStatus `json:"review,omitempty"`
+	FilePath    string        `json:"filePath"`
+	Sequence    uint64        `json:"sequence"`
+	HTML        string        `json:"html"`
+	Version     string        `json:"version"`
+	RenderedAt  string        `json:"renderedAt"`
+	Error       string        `json:"error,omitempty"`
+	Frontmatter any           `json:"frontmatter,omitempty"`
 }
 
 const watchInterval = time.Second
@@ -79,6 +82,8 @@ type App struct {
 	md     goldmark.Markdown
 	policy *bluemonday.Policy
 
+	reviewDir    string
+	review       reviewSession
 	lastStateKey previewKey
 	sequence     uint64
 	stateMu      sync.Mutex
@@ -443,28 +448,23 @@ const exportHTMLTemplate = `<!doctype html>
 
 // NewApp creates a new App application struct.
 func NewApp(cfg config) (*App, error) {
-	if cfg.File == "" {
-		app := &App{
-			cfg:    cfg,
-			md:     newRenderer(),
-			policy: markdownPolicy(),
-			theme:  "github-light",
+	if cfg.File != "" {
+		absPath, err := filepath.Abs(cfg.File)
+		if err != nil {
+			return nil, fmt.Errorf("cannot resolve file path: %w", err)
 		}
-		app.initUpdateDefaults()
-		return app, nil
+		cfg.File = absPath
 	}
-
-	absPath, err := filepath.Abs(cfg.File)
-	if err != nil {
-		return nil, fmt.Errorf("cannot resolve file path: %w", err)
-	}
-	cfg.File = absPath
-
 	app := &App{
 		cfg:    cfg,
 		md:     newRenderer(),
 		policy: markdownPolicy(),
 		theme:  "github-light",
+	}
+	if cfg.Review {
+		if dir, err := os.UserConfigDir(); err == nil && dir != "" {
+			app.reviewDir = filepath.Join(dir, "md-preview", "review")
+		}
 	}
 	app.initUpdateDefaults()
 	return app, nil
@@ -770,6 +770,9 @@ func (a *App) refresh(target string, emit func(PreviewPayload)) PreviewPayload {
 			runtime.WindowSetTitle(a.ctx, filepath.Base(path))
 		}
 	}
+	if a.cfg.Review {
+		a.observeReview(&payload, target != "")
+	}
 	key := stateSignature(payload)
 	if emit == nil || key != a.lastStateKey {
 		a.sequence++
@@ -808,6 +811,13 @@ func (a *App) renderMarkdownPayload(filePath string, rewriteLocalImages bool) (P
 		return errorPayload(filePath, fmt.Sprintf("cannot read Markdown file: %v", err)), nil
 	}
 
+	var snapshot string
+	if a.cfg.Review {
+		if !utf8.Valid(source) {
+			return errorPayload(filePath, "Review requires UTF-8 Markdown."), nil
+		}
+		snapshot = string(source)
+	}
 	fm, body := extractFrontmatter(source)
 	if fm != nil {
 		if _, err := json.Marshal(fm); err != nil {
@@ -827,6 +837,7 @@ func (a *App) renderMarkdownPayload(filePath string, rewriteLocalImages bool) (P
 	}
 
 	return PreviewPayload{
+		source:      snapshot,
 		FilePath:    filePath,
 		HTML:        a.policy.Sanitize(rendered.String()),
 		Version:     sourceVersion(source),
@@ -921,10 +932,17 @@ func (b *byteBuffer) Write(p []byte) (int, error) {
 	return b.builder.WriteString(string(p))
 }
 
-type previewKey struct{ path, html, version, message string }
+type previewKey struct {
+	path, html, version, message string
+	review                       ReviewStatus
+}
 
 func stateSignature(state PreviewPayload) previewKey {
-	return previewKey{state.FilePath, state.HTML, state.Version, state.Error}
+	key := previewKey{path: state.FilePath, html: state.HTML, version: state.Version, message: state.Error}
+	if state.Review != nil {
+		key.review = *state.Review
+	}
+	return key
 }
 
 func (a *App) currentFilePath() string {
