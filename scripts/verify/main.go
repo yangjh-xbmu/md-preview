@@ -53,6 +53,14 @@ func runIn(work, dir, name, program string, args ...string) error {
 	cmd.Dir = work
 	cmd.Stdout, cmd.Stderr = log, log
 	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOTOOLCHAIN=local", "npm_config_offline=true")
+	if name == "review-diff" {
+		// The emitted CommonJS tests live outside the frontend's module tree.
+		modules, err := filepath.Abs("frontend/node_modules")
+		if err != nil {
+			return err
+		}
+		cmd.Env = append(cmd.Env, "NODE_PATH="+modules)
+	}
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%s (see %s): %w", name, log.Name(), err)
 	}
@@ -69,10 +77,13 @@ func verify(dir string, offline, required bool) error {
 	}
 	if err := runIn("frontend", dir, "keyboard-build", "node", "node_modules/typescript/bin/tsc",
 		"--target", "ES2020", "--module", "commonjs", "--strict", "--outDir", dir,
-		"src/keyboard.ts", "tests/keyboard.test.ts"); err != nil {
+		"src/keyboard.ts", "tests/keyboard.test.ts", "tests/reviewDiff.test.ts"); err != nil {
 		return err
 	}
 	if err := run(dir, "keyboard", "node", filepath.Join(dir, "tests/keyboard.test.js")); err != nil {
+		return err
+	}
+	if err := run(dir, "review-diff", "node", filepath.Join(dir, "tests/reviewDiff.test.js")); err != nil {
 		return err
 	}
 	if err := run(dir, "tests", "go", "test", "-count=1", "-v", "./..."); err != nil {
@@ -81,7 +92,7 @@ func verify(dir string, offline, required bool) error {
 	if err := run(dir, "vet", "go", "vet", "./..."); err != nil {
 		return err
 	}
-	fmt.Println("PASS L0: frontend, keyboard, Go tests and vet")
+	fmt.Println("PASS L0: frontend, keyboard, review diff, Go tests and vet")
 	if offline {
 		fmt.Println("SKIP headless and native L1/L2: -offline")
 		return nil

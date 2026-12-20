@@ -15,9 +15,11 @@ type ReviewStatus struct {
 }
 
 type ReviewPair struct {
-	Baseline string `json:"baseline"`
-	Shown    string `json:"shown"`
-	Token    string `json:"token"`
+	BaselineHeadings []ReviewHeading `json:"baselineHeadings"`
+	ShownHeadings    []ReviewHeading `json:"shownHeadings"`
+	Baseline         string          `json:"baseline"`
+	Shown            string          `json:"shown"`
+	Token            string          `json:"token"`
 }
 
 // All session access is serialized with preview publication by stateMu.
@@ -67,7 +69,9 @@ func (a *App) BeginReview(epoch string) (ReviewPair, error) {
 		return ReviewPair{}, errors.New("review unavailable; check the current document and baseline")
 	}
 	s.shown, s.token = s.latest, rand.Text()
-	return ReviewPair{Baseline: s.base.Source, Shown: s.shown, Token: s.token}, nil
+	return ReviewPair{Baseline: s.base.Source, Shown: s.shown, Token: s.token,
+		BaselineHeadings: a.reviewHeadings(s.base.Source), ShownHeadings: a.reviewHeadings(s.shown),
+	}, nil
 }
 
 func (a *App) MarkReviewed(token string) (ReviewStatus, error) {
