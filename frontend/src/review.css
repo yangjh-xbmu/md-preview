@@ -92,6 +92,11 @@
   background: var(--removed);
   text-decoration: line-through;
 }
+@media screen {
+  .review-shell del.review-edit + ins.review-edit {
+    margin-inline-start: 4px;
+  }
+}
 .review-warning[data-selected],
 .review-result[data-selected] .review-edit,
 .review-edit[data-selected] {

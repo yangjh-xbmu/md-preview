@@ -97,6 +97,9 @@ export async function localReview(page, evidence, binary) {
         assert.equal(await page.locator('.md-preview-toc h2').innerText(), '目录');
         await markers.first().click();
         assert.deepEqual(await edits.allTextContents(), ['120']);
+        const gap = await edits.first().evaluate(old =>
+          old.nextElementSibling.getBoundingClientRect().left - old.getBoundingClientRect().right);
+        assert.ok(Math.abs(gap - 4) < 0.5, 'expected 4px between old and new values, got ' + gap);
         await markers.nth(1).focus();
         await page.keyboard.press('Enter');
         assert.ok((await edits.allTextContents()).join('').includes('问卷调查'));
