@@ -152,11 +152,3 @@ func runDesktopApp(app *App) error {
 		},
 	})
 }
-
-func fileVersion(path string) (string, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return "", fmt.Errorf("cannot stat Markdown file: %w", err)
-	}
-	return fmt.Sprintf("%d:%d", info.ModTime().UnixNano(), info.Size()), nil
-}

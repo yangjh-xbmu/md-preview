@@ -24,16 +24,32 @@ try {
   await page.addInitScript(() => {
     const demo = { filePath: '/Wiki-Demo.md', html: '<h1>Wiki 演示</h1><a href="README.md">README</a>' };
     const readme = { filePath: '/README.md', html: '<h1>md-preview</h1>' };
+    let sequence = 0;
     window.runtime = {
-      EventsOnMultiple() {}, EventsOff() {}, OnFileDrop() {}, OnFileDropOff() {},
+      EventsOnMultiple(name, callback) {
+        if (name === 'markdown-updated') window.updatePreview = callback;
+      }, EventsOff() {}, OnFileDrop() {}, OnFileDropOff() {},
       WindowIsFullscreen: async () => false,
     };
     window.go = { main: { App: {
-      LoadMarkdown: async () => demo,
+      LoadMarkdown: async () => {
+        if (location.search === '?slow') await new Promise(resolve => { window.finishLoad = resolve; });
+        return { ...demo, sequence: ++sequence };
+      },
       ResolveWikiLink: async href => href === 'README.md' ? readme.filePath : '',
       SetFile: async path => {
-        if (path === demo.filePath) return demo;
-        if (path === readme.filePath) return readme;
+        if (window.failSwitch) return { sequence: 0, filePath: path, error: 'Cannot read target' };
+        if (path === demo.filePath) {
+          const result = { ...demo, sequence: ++sequence };
+          if (window.failPoll) {
+            window.updatePreview({ sequence: ++sequence, filePath: path, error: 'Poll failed' });
+            window.recover = () => window.updatePreview({ ...demo, sequence: ++sequence });
+          } else {
+            window.updatePreview({ ...demo, sequence: ++sequence, html: '<h1>Wiki 更新</h1>' });
+          }
+          return result;
+        }
+        if (path === readme.filePath) return { ...readme, sequence: ++sequence };
         throw new Error('Unexpected path: ' + path);
       },
       SetTheme: async theme => theme,
@@ -65,10 +81,40 @@ try {
   await page.getByRole('link', { name: 'README', exact: true }).click();
   await heading('md-preview');
   await capture('ui-readme');
+  await page.evaluate(() => { window.failSwitch = true; });
   await page.keyboard.press('Alt+ArrowLeft');
+  await page.getByText('Cannot read target', { exact: true }).first().waitFor();
+  await heading('md-preview');
+  await page.evaluate(() => { window.failSwitch = false; });
+  await page.keyboard.press('Alt+ArrowLeft');
+  await heading('Wiki 更新');
+  assert.equal(await page.getByText('Cannot read target', { exact: true }).count(), 0);
+  await page.keyboard.press('Alt+ArrowRight');
+  await heading('md-preview');
+  await page.evaluate(() => { window.failPoll = true; });
+  await page.keyboard.press('Alt+ArrowLeft');
+  await page.getByText('Poll failed', { exact: true }).waitFor();
+  await page.evaluate(() => window.recover());
+  await heading('Wiki 演示');
+  await page.keyboard.press('Alt+ArrowRight');
+  await heading('md-preview');
+  await page.evaluate(() => {
+    window.updatePreview({ sequence: 1, filePath: '/stale.md', html: '<h1>Stale</h1>' });
+    window.updatePreview({ sequence: 100, filePath: '/README.md', error: 'Read failed' });
+  });
+  await page.getByText('Read failed', { exact: true }).waitFor();
+  await heading('md-preview');
+  await page.evaluate(() => window.updatePreview({
+    sequence: 101, filePath: '/README.md', html: '<h1>Recovered</h1>',
+  }));
+  await heading('Recovered');
+  assert.equal(await page.getByText('Read failed', { exact: true }).count(), 0);
+  await page.goto('https://preview.invalid/?slow');
+  await page.getByText('Backend did not respond', { exact: false }).waitFor();
+  await page.evaluate(() => window.finishLoad());
   await heading('Wiki 演示');
   assert.deepEqual(errors, []);
-  console.log('PASS: three themes, Escape, Wiki navigation and back');
+  console.log('PASS: three themes, Escape, Wiki navigation, failed back and retry, out-of-order updates, read recovery and late initial load');
 } finally {
   await browser.close();
 }

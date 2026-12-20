@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseArgsDefaults(t *testing.T) {
@@ -364,10 +365,7 @@ func TestLocalImageAssetsExpireWhenDocumentChanges(t *testing.T) {
 	end := strings.Index(first.HTML[start:], `"`)
 	assetURL := first.HTML[start : start+end]
 
-	app.fileMu.Lock()
-	app.cfg.File = secondMarkdown
-	app.fileMu.Unlock()
-	second := app.LoadMarkdown()
+	second := app.SetFile(secondMarkdown)
 	if second.Error != "" {
 		t.Fatalf("expected second document to load, got %q", second.Error)
 	}
@@ -679,6 +677,122 @@ func TestFrontendCSSSeparatesCodeCopyControlFromContent(t *testing.T) {
 		if !strings.Contains(css, rule) {
 			t.Fatalf("expected frontend CSS to separate copy control with rule %q", rule)
 		}
+	}
+}
+
+func TestSourceChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name, before, after string
+		changed             bool
+	}{
+		{"frontmatter", "---\ntitle: A\n---\n# Text", "---\ntitle: B\n---\n# Text", true},
+		{"syntax", "**加粗**", "__加粗__", true},
+		{"number", "样本 120 人", "样本 150 人", true},
+		{"link", "[来源](a.md)", "[来源](b.md)", true},
+		{"line endings", "# Hello\r\n\r\nWorld", "# Hello\n\nWorld", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "note.md")
+			app, err := NewApp(config{File: path})
+			if err != nil {
+				t.Fatal(err)
+			}
+			save := func(text string, emit func(PreviewPayload)) PreviewPayload {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+					t.Fatal(err)
+				}
+				stamp := time.Unix(1700000000, 0)
+				if err := os.Chtimes(path, stamp, stamp); err != nil {
+					t.Fatal(err)
+				}
+				result := app.refresh("", emit)
+				if result.Error != "" || result.Version == "" || result.Version != app.CurrentVersion() {
+					t.Fatalf("invalid preview: %+v", result)
+				}
+				return result
+			}
+			before := save(tc.before, nil)
+			var events []PreviewPayload
+			emit := func(payload PreviewPayload) { events = append(events, payload) }
+			after := save(tc.after, emit)
+			if (before.Version != after.Version) != tc.changed {
+				t.Errorf("wrong source version, want change=%t", tc.changed)
+			}
+			if tc.changed {
+				if len(events) != 1 || events[0].Version != after.Version || events[0].Sequence <= before.Sequence {
+					t.Fatalf("expected one newer update: %+v", events)
+				}
+			} else if len(events) != 0 {
+				t.Error("line endings triggered update")
+			}
+			events = nil
+			save(tc.after, emit)
+			if len(events) != 0 {
+				t.Error("duplicate notification")
+			}
+		})
+	}
+}
+
+func TestUnserializableFrontmatterPreservesDocument(t *testing.T) {
+	dir := t.TempDir()
+	current := filepath.Join(dir, "current.md")
+	target := filepath.Join(dir, "target.md")
+	for path, source := range map[string]string{current: "# Active", target: "---\nscore: .nan\n---\n# Target"} {
+		if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app, err := NewApp(config{File: current})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := app.LoadMarkdown()
+	result := app.SetFile(target)
+	if _, err := json.Marshal(result); err != nil {
+		t.Error(err)
+	}
+	if result.Error == "" || app.currentFilePath() != current || stateSignature(app.LoadMarkdown()) != stateSignature(first) {
+		t.Fatal("invalid target replaced active document")
+	}
+}
+
+func TestFailedSwitchPreservesDocument(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "first.md")
+	image := filepath.Join(dir, "figure.png")
+	blocked := filepath.Join(dir, "blocked.md")
+	for name, content := range map[string]string{path: "![figure](figure.png)", image: "data", blocked: "# denied"} {
+		if err := os.WriteFile(name, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(blocked, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(blocked); err == nil {
+		t.Skip("filesystem permits reading mode 000")
+	}
+	app, err := NewApp(config{File: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := app.LoadMarkdown()
+	if !strings.Contains(first.HTML, localAssetPrefix) {
+		t.Fatal(first)
+	}
+	if result := app.SetFile(blocked); result.Error == "" {
+		t.Fatal("expected read failure")
+	}
+	if app.currentFilePath() != path {
+		t.Error("failed switch changed active path")
+	}
+	if _, ok := app.localAssetPath(localAssetToken(image)); !ok {
+		t.Error("lost original image")
+	}
+	if stateSignature(app.LoadMarkdown()) != stateSignature(first) {
+		t.Error("lost original document")
 	}
 }
 

@@ -54,6 +54,7 @@ import { renderMermaidBlocks, reinitForTheme } from "./mermaid";
 
 type PreviewPayload = {
 	filePath: string;
+	sequence: number;
 	html: string;
 	version: string;
 	renderedAt: string;
@@ -177,19 +178,10 @@ function getLanguageLabel(codeBlock: HTMLElement): string {
 	return language ? language.toUpperCase() : "";
 }
 
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
-	return new Promise((resolve, reject) => {
-		const timeout = window.setTimeout(() => reject(new Error(message)), timeoutMs);
-		promise
-			.then((value) => resolve(value))
-			.catch((error) => reject(error))
-			.finally(() => window.clearTimeout(timeout));
-	});
-}
-
 function App() {
 	const [payload, setPayload] = useState<PreviewPayload>({
 		filePath: "",
+		sequence: 0,
 		html: "",
 		version: "",
 		renderedAt: "",
@@ -213,60 +205,61 @@ function App() {
 	const previewRef = useRef<HTMLDivElement | null>(null);
 	const menuRef = useRef<HTMLDivElement | null>(null);
 
-	const applyPayload = (next: PreviewPayload, addToHistory = true) => {
+	const lastSequence = useRef(0);
+	const pendingHistory = useRef<{ path: string; index: number } | null>(null);
+	const applyPayload = (next: PreviewPayload) => {
+		if (next.sequence <= lastSequence.current) return false;
+		lastSequence.current = next.sequence;
+		setBusy(false);
 		setPayload(next);
-		if (next.error) {
-			setContentHtml(fallbackMarkup);
-			setToc([]);
-			setFrontmatterData(null);
-			return;
+		// Only the active file can publish a sequenced event, even a read error.
+		// A failed SetFile has sequence zero and is rejected above.
+		const pending = pendingHistory.current;
+		if (pending && pending.path === next.filePath && navHistory.current[pending.index] === pending.path) {
+			navIndex.current = pending.index;
+			pendingHistory.current = null;
+			setActionMessage("");
 		}
+		if (next.error) return false;
 
 		const normalized = extractTocAndNormalizeHtml(next.html || "");
 		setContentHtml(normalized.html);
 		setToc(normalized.toc);
 		setFrontmatterData(typeof next.frontmatter === "object" && next.frontmatter !== null ? next.frontmatter as Record<string, unknown> : null);
 
-		if (addToHistory && next.filePath && !next.error) {
+		if (next.filePath) {
 			const hist = navHistory.current;
 			const idx = navIndex.current;
 			if (idx >= 0 && idx < hist.length && hist[idx] === next.filePath) {
-				return;
+				return true;
 			}
 			hist.splice(idx + 1);
 			hist.push(next.filePath);
 			navIndex.current = hist.length - 1;
 		}
+		return true;
 	};
 
 	useEffect(() => {
 		let mounted = true;
 
+		const showLoadError = (message: string) => {
+			if (mounted && !lastSequence.current) {
+				setBusy(false);
+				setPayload(current => ({ ...current, error: message }));
+			}
+		};
+		const timeout = window.setTimeout(() => {
+			showLoadError("Backend did not respond. Use Open File or restart the app with a Markdown path.");
+		}, backendLoadTimeoutMs);
 		const loadInitial = async () => {
 			try {
-				const next = await withTimeout(
-					LoadMarkdown(),
-					backendLoadTimeoutMs,
-					"Backend did not respond. Use Open File or restart the app with a Markdown path.",
-				);
-				if (!mounted) {
-					return;
-				}
-				applyPayload(next);
+				const next = await LoadMarkdown();
+				if (mounted) applyPayload(next);
 			} catch (error) {
-				if (mounted) {
-					const message = error instanceof Error ? error.message : "Failed to load Markdown preview.";
-					setPayload((current) => ({
-						...current,
-						error: message,
-					}));
-					setContentHtml(fallbackMarkup);
-					setToc([]);
-				}
+				showLoadError(error instanceof Error ? error.message : "Failed to load Markdown preview.");
 			} finally {
-				if (mounted) {
-					setBusy(false);
-				}
+				window.clearTimeout(timeout);
 			}
 		};
 
@@ -329,6 +322,7 @@ function App() {
 
 		return () => {
 			mounted = false;
+			window.clearTimeout(timeout);
 			EventsOff("markdown-updated");
 			EventsOff("theme-changed");
 			EventsOff("status-message");
@@ -399,12 +393,12 @@ function App() {
 			}
 			if (event.altKey && event.key === "ArrowLeft") {
 				event.preventDefault();
-				void navigateBack();
+				void navigateHistory(-1);
 				return;
 			}
 			if (event.altKey && event.key === "ArrowRight") {
 				event.preventDefault();
-				void navigateForward();
+				void navigateHistory(1);
 				return;
 			}
 
@@ -576,39 +570,32 @@ function App() {
 	};
 
 
-		const navigateBack = async () => {
-			const hist = navHistory.current;
-			const idx = navIndex.current;
-			if (idx <= 0) {
-				setActionMessage("No previous page.");
+	const navigateHistory = async (step: -1 | 1) => {
+		const index = navIndex.current + step;
+		const path = navHistory.current[index];
+		const direction = step < 0 ? "back" : "forward";
+		if (!path) {
+			setActionMessage(step < 0 ? "No previous page." : "No next page.");
+			return;
+		}
+		const pending = { path, index };
+		pendingHistory.current = pending;
+		try {
+			const next = await SetFile(path);
+			if (next.error) {
+				setActionMessage(next.error);
 				return;
 			}
-			navIndex.current = idx - 1;
-			try {
-				const next = await SetFile(hist[navIndex.current]);
-				applyPayload(next, false);
-				setActionMessage("Navigated back  (Alt+← back, Alt+→ forward)");
-			} catch {
-				setActionMessage("Failed to navigate back.");
+			if (applyPayload(next)) {
+				setActionMessage(`Navigated ${direction}  (Alt+← back, Alt+→ forward)`);
 			}
-		};
+		} catch {
+			setActionMessage(`Failed to navigate ${direction}.`);
+		} finally {
+			if (pendingHistory.current === pending) pendingHistory.current = null;
+		}
+	};
 
-		const navigateForward = async () => {
-			const hist = navHistory.current;
-			const idx = navIndex.current;
-			if (idx >= hist.length - 1) {
-				setActionMessage("No next page.");
-				return;
-			}
-			navIndex.current = idx + 1;
-			try {
-				const next = await SetFile(hist[navIndex.current]);
-				applyPayload(next, false);
-				setActionMessage("Navigated forward  (Alt+← back, Alt+→ forward)");
-			} catch {
-				setActionMessage("Failed to navigate forward.");
-			}
-		};
 	const loadFromPath = async (pathValue: string) => {
 		const trimmed = pathValue.trim();
 		if (!trimmed) {
@@ -765,11 +752,11 @@ function App() {
 								<span>{fullscreen ? "Exit Full Screen" : "Full Screen"}</span>
 								<kbd>F11 / ⌥F11</kbd>
 							</button>
-								<button type="button" role="menuitem" className="md-menu-item" onClick={() => { setMenuOpen(false); void navigateBack(); }}>
+								<button type="button" role="menuitem" className="md-menu-item" onClick={() => { setMenuOpen(false); void navigateHistory(-1); }}>
 									<span>Back</span>
 									<kbd>Alt ←</kbd>
 								</button>
-								<button type="button" role="menuitem" className="md-menu-item" onClick={() => { setMenuOpen(false); void navigateForward(); }}>
+								<button type="button" role="menuitem" className="md-menu-item" onClick={() => { setMenuOpen(false); void navigateHistory(1); }}>
 									<span>Forward</span>
 									<kbd>Alt →</kbd>
 								</button>
