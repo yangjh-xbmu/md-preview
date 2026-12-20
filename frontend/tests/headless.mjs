@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-// Never allow inherited debug settings to open Playwright Inspector.
-delete process.env.PWDEBUG;
+// Override Playwright's npm debug fallbacks before import and keep Chromium local.
+process.env.PWDEBUG = '0';
+delete process.env.SELENIUM_REMOTE_URL;
 const { chromium } = await import('playwright-core');
 const evidence = process.argv[2];
 const browser = await chromium.launch({ headless: true });
