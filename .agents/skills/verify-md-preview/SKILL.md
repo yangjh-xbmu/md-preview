@@ -1,6 +1,6 @@
 ---
 name: verify-md-preview
-description: 验证 md-preview 的构建、Go 行为和 macOS 桌面 Wiki 跳转。用于修复、重构、UI 变更与发布前验收。
+description: 验证 md-preview 的构建、Go 行为、macOS 主题选中状态和 Wiki 跳转。用于修复、重构、UI 变更与发布前验收。
 ---
 
 # 验证 md-preview
@@ -14,4 +14,6 @@ description: 验证 md-preview 的构建、Go 行为和 macOS 桌面 Wiki 跳转
 
 读取 Evidence 目录中的构建与测试日志。桌面检查对照 before.json、click.json、after.json 和两张 PNG，确认同一个窗口从 Wiki-Demo.md 切换到 README.md。首次读取可能只有窗口外壳。点击结果未确认时先回读，避免重复触发。
 
-交付时报告命令、各层结果、证据路径和未覆盖项。桌面冒烟只覆盖真实加载、可访问控件与 Wiki 跳转。涉及视觉变化时查看截图，涉及菜单、焦点、主题、图表、打印或更新时另验对应路径。保留失败证据，避免提交包含本机路径的原始捕获。
+核对 theme-Light.json、theme-Dark.json 和 theme-Sepia.json。菜单重新打开后，仅目标主题的 AXMenuItem 值应为 1，另两项应为 0。对照同名 PNG 查看视觉状态。
+
+交付时报告命令、各层结果、证据路径和未覆盖项。键盘焦点、读屏播报、图表、打印或更新需专项实测。保留失败证据，避免提交包含本机路径的原始捕获。

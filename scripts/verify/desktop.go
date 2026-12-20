@@ -9,12 +9,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
 type element struct {
 	Role  string
 	Label string
+	Value string
 	Token string `json:"element_token"`
 }
 
@@ -134,7 +136,7 @@ func waitWindow(pid int) (int, error) {
 	return 0, errors.New("preview window did not appear")
 }
 
-func capture(dir, name string, params map[string]any) (snapshot, error) {
+func capture(dir, name string, params map[string]any, ready func(snapshot) bool) (snapshot, error) {
 	path := filepath.Join(dir, name)
 	var s snapshot
 	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(350 * time.Millisecond) {
@@ -149,11 +151,80 @@ func capture(dir, name string, params map[string]any) (snapshot, error) {
 		if err := json.Unmarshal(raw, &s); err != nil {
 			return s, err
 		}
-		if s.ready(name == "before") && s.PID == params["pid"] && s.Window == params["window_id"] {
+		if s.PID == params["pid"] && s.Window == params["window_id"] && ready(s) {
 			return s, nil
 		}
 	}
-	return s, fmt.Errorf("%s: timed out waiting for document, last title %q", name, s.Title)
+	return s, fmt.Errorf("%s: timed out waiting for UI, last title %q", name, s.Title)
+}
+
+var themes = []string{"Light", "Dark", "Sepia"}
+
+func (s snapshot) selectedTheme() string {
+	selected := ""
+	for _, label := range themes {
+		count := 0
+		for _, e := range s.Elements {
+			if e.Role != "AXMenuItem" || e.Label != label {
+				continue
+			}
+			count++
+			if e.Value == "1" && selected == "" {
+				selected = label
+			} else if e.Value != "0" {
+				return ""
+			}
+		}
+		if count != 1 {
+			return ""
+		}
+	}
+	return selected
+}
+
+func verifyThemes(dir string, params map[string]any) error {
+	click := func(token string) error {
+		if token == "" {
+			return errors.New("missing theme control")
+		}
+		return call("click", map[string]any{"pid": params["pid"], "window_id": params["window_id"], "session": params["session"], "element_token": token}, new(json.RawMessage))
+	}
+	open := func(name string) (snapshot, error) {
+		s, err := capture(dir, name+"-closed", params, func(s snapshot) bool {
+			return s.ready(true) && s.token("AXStaticText", "THEME") == ""
+		})
+		if err != nil {
+			return s, err
+		}
+		if err = click(s.token("AXPopUpButton", "Menu")); err != nil {
+			return s, err
+		}
+		return capture(dir, name, params, func(s snapshot) bool {
+			return s.ready(true) && s.token("AXStaticText", "THEME") != ""
+		})
+	}
+	menu, err := open("theme-initial")
+	if err != nil {
+		return err
+	}
+	start := slices.Index(themes, menu.selectedTheme())
+	if start < 0 {
+		return errors.New("theme-initial: expected exactly one checked theme menu item")
+	}
+	for step := 1; step <= len(themes); step++ {
+		label := themes[(start+step)%len(themes)]
+		if err = click(menu.token("AXMenuItem", label)); err != nil {
+			return err
+		}
+		menu, err = open("theme-" + label)
+		if err != nil {
+			return err
+		}
+		if got := menu.selectedTheme(); got != label {
+			return fmt.Errorf("theme: got %q, want %q", got, label)
+		}
+	}
+	return click(menu.token("AXPopUpButton", "Menu"))
 }
 
 func desktop(dir string) error {
@@ -221,7 +292,10 @@ func desktop(dir string) error {
 		return err
 	}
 	params := map[string]any{"pid": pid, "window_id": id, "session": fmt.Sprintf("md-preview-%d", pid), "tree_format": "elements"}
-	before, err := capture(dir, "before", params)
+	if err := verifyThemes(dir, params); err != nil {
+		return err
+	}
+	before, err := capture(dir, "before", params, func(s snapshot) bool { return s.ready(true) && s.token("AXMenuItem", "Light") == "" })
 	if err != nil {
 		return err
 	}
@@ -232,6 +306,6 @@ func desktop(dir string) error {
 	if err := os.WriteFile(filepath.Join(dir, "click.json"), click, 0600); err != nil {
 		return err
 	}
-	_, err = capture(dir, "after", params)
+	_, err = capture(dir, "after", params, func(s snapshot) bool { return s.ready(false) })
 	return err
 }

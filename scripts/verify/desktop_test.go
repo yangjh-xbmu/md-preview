@@ -9,6 +9,32 @@ import (
 	"testing"
 )
 
+func TestThemeSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name, light, dark, sepia string
+		want                     string
+	}{
+		{"light", "1", "0", "0", "Light"},
+		{"dark", "0", "1", "0", "Dark"},
+		{"sepia", "0", "0", "1", "Sepia"},
+		{"missing state", "", "1", "0", ""},
+		{"none", "0", "0", "0", ""},
+		{"multiple", "1", "1", "0", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := snapshot{Elements: []element{
+				{Role: "AXMenuItem", Label: "Light", Value: tc.light},
+				{Role: "AXMenuItem", Label: "Dark", Value: tc.dark},
+				{Role: "AXMenuItem", Label: "Sepia", Value: tc.sepia},
+				{Role: "AXMenuItem", Label: "Auto Updates On", Value: "1"},
+			}}
+			if got := s.selectedTheme(); got != tc.want {
+				t.Fatalf("selected theme %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // testdata contains reduced CUA responses from a real Wiki-Demo → README run.
 // Identifiers and image sizes are normalized. The click alone was unverifiable.
 func TestEvidence(t *testing.T) {

@@ -87,7 +87,7 @@ func verify(dir string, offline, required bool) error {
 	if err := desktop(dir); err != nil {
 		return fmt.Errorf("L1: %w", err)
 	}
-	fmt.Println("PASS L1: desktop Wiki navigation")
+	fmt.Println("PASS L1: desktop theme selection and Wiki navigation")
 	if err := checkEvidence(dir); err != nil {
 		return fmt.Errorf("L2: %w", err)
 	}
