@@ -1,0 +1,46 @@
+name: Verify
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Build, tests and headless preview
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Prepare pinned dependencies
+        run: |
+          go mod download
+          npm --prefix frontend ci --registry=https://registry.npmjs.org --replace-registry-host=always --no-audit
+          node frontend/node_modules/playwright-core/cli.js install --only-shell chromium
+      - name: Verify without desktop windows
+        run: |
+          export TMPDIR="$RUNNER_TEMP/verify"
+          mkdir -p "$TMPDIR"
+          go run ./scripts/verify
+      - name: Collect failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verification-logs
+          path: ${{ runner.temp }}/verify/md-preview-evidence-*/*.log
+          retention-days: 7

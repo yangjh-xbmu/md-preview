@@ -65,7 +65,13 @@ bash build/package-mac.sh
 
 ## 发布更新
 
+面向 main 的 PR、main 推送和版本发布复用 `.github/workflows/verify.yml`。macOS 运行构建、Go 测试、vet 和 Chromium 无头验收。PR 检查失败时下载 verification-logs，原生窗口交互另验。发布需要验证和四平台构建全部通过。
+
 使用带中文变更说明的附注标签 `vX.Y.Z`。Release 工作流通过 Wails 3.1.0 CLI 为四份安装包分别签名，使用仓库中的 `update.pub` 验证，生成第五个附件 `manifest.json`。清单说明取自标签，客户端按纯文本显示。私钥只保存在 GitHub Actions 的 `MD_PREVIEW_UPDATE_KEY`。已发布的程序固定使用内置公钥，换钥前需规划旧版迁移。
+
+`bash scripts/release-notes.sh vX.Y.Z` 从 origin 单独取回标签对象，校验目标为当前提交。轻量标签、缺少中文说明和合并提交占位文字会阻断发布。同一份 notes.txt 用于清单与 Release 正文，发布前再次与远端标签比对。
+
+在 macOS 将 manifest.json 和本机架构的正式签名归档放入同一目录，构建前端后运行 `MD_PREVIEW_TEST_RELEASE_DIR=/绝对路径 go test -count=1 -v -run '^TestMacReleaseUpgrade$' .`。测试用临时应用中的 Go 测试进程模拟 0.3.3 客户端，经回环地址提供待发布包，检查退出安装后的文件身份、版本与新版 `--help`。不设置目录时使用临时密钥与合成包。此检查不覆盖线上下载、旧版窗口退出或重启后的阅读位置。
 
 Wails Endpoint 负责选择与下载。客户端在缓存前和安装前均校验 Ed25519ph 签名。更新包和检查时间保存在用户配置目录的 `md-preview/updates/<系统>-<架构>`。应用使用共享文件锁记录活动窗口。退出安装时最后一个进程取得独占锁，以 `--help` 做无窗口启动检查。macOS 立即安装沿用窗口就绪握手。运行桌面验收时使用隔离配置，避免更新实际应用。
 
