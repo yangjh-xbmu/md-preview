@@ -451,14 +451,26 @@ const exportHTMLTemplate = `<!doctype html>
 </body>
 </html>`
 
+func normalizeDocumentPath(path string) (string, error) {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("cannot resolve file path: %w", err)
+	}
+	realDir, err := filepath.EvalSymlinks(filepath.Dir(absPath))
+	if err != nil {
+		return "", fmt.Errorf("cannot resolve Markdown directory: %w", err)
+	}
+	return filepath.Join(realDir, filepath.Base(absPath)), nil
+}
+
 // NewApp creates a new App application struct.
 func NewApp(cfg config) (*App, error) {
 	if cfg.File != "" {
-		absPath, err := filepath.Abs(cfg.File)
+		normalizedPath, err := normalizeDocumentPath(cfg.File)
 		if err != nil {
-			return nil, fmt.Errorf("cannot resolve file path: %w", err)
+			return nil, err
 		}
-		cfg.File = absPath
+		cfg.File = normalizedPath
 	}
 	app := &App{
 		cfg:    cfg,
@@ -515,7 +527,11 @@ func (a *App) SetFile(path string) PreviewPayload {
 		return errorPayload("", err.Error())
 	}
 
-	return a.refresh(absPath, nil)
+	normalizedPath, err := normalizeDocumentPath(absPath)
+	if err != nil {
+		return errorPayload("", err.Error())
+	}
+	return a.refresh(normalizedPath, nil)
 }
 
 // findVaultOrWorkspaceRoot walks up the directory tree looking for an Obsidian vault
@@ -585,24 +601,29 @@ func (a *App) ResolveWikiLink(href string) string {
 	}
 
 	currentDir := filepath.Dir(current)
+	resolveCandidate := func(candidate string) string {
+		absPath, err := filepath.Abs(candidate)
+		if err != nil || validateMarkdownFile(absPath) != nil {
+			return ""
+		}
+		normalizedPath, err := normalizeDocumentPath(absPath)
+		if err != nil {
+			return ""
+		}
+		return normalizedPath
+	}
 
 	// Attempt 1: Relative to current file's directory
-	candidate := filepath.Join(currentDir, decoded)
-	if absPath, err := filepath.Abs(candidate); err == nil {
-		if err := validateMarkdownFile(absPath); err == nil {
-			return absPath
-		}
+	if resolved := resolveCandidate(filepath.Join(currentDir, decoded)); resolved != "" {
+		return resolved
 	}
 
 	// Attempt 2: Vault/workspace-relative resolution (Obsidian vault root)
 	root := findVaultOrWorkspaceRoot(currentDir)
 	if root != "" {
 		// 2a. Direct vault-relative path: e.g. [[20_Library/理论/分布式认知]]
-		vaultCandidate := filepath.Join(root, decoded)
-		if absPath, err := filepath.Abs(vaultCandidate); err == nil {
-			if err := validateMarkdownFile(absPath); err == nil {
-				return absPath
-			}
+		if resolved := resolveCandidate(filepath.Join(root, decoded)); resolved != "" {
+			return resolved
 		}
 
 		// 2b. Bare file name / shortest-path search across vault (e.g. [[分布式认知]])
@@ -642,10 +663,8 @@ func (a *App) ResolveWikiLink(href string) string {
 		})
 
 		if foundPath != "" {
-			if absPath, err := filepath.Abs(foundPath); err == nil {
-				if err := validateMarkdownFile(absPath); err == nil {
-					return absPath
-				}
+			if resolved := resolveCandidate(foundPath); resolved != "" {
+				return resolved
 			}
 		}
 	}

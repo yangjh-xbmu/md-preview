@@ -1,0 +1,46 @@
+{
+  "pid": 1,
+  "window_id": 2,
+  "window_title": "alpha.md",
+  "elements": [
+    {
+      "role": "AXRadioButton",
+      "label": "var/folders/fixture/alpha.md",
+      "element_token": "snapshot:3"
+    },
+    {
+      "role": "AXButton",
+      "label": "关闭 var/folders/fixture/alpha.md",
+      "element_token": "snapshot:4"
+    },
+    {
+      "role": "AXRadioButton",
+      "label": "private/var/folders/fixture/alpha.md",
+      "element_token": "snapshot:5"
+    },
+    {
+      "role": "AXButton",
+      "label": "关闭 private/var/folders/fixture/alpha.md",
+      "element_token": "snapshot:6"
+    },
+    {
+      "role": "AXButton",
+      "label": "打开文件",
+      "element_token": "snapshot:7"
+    },
+    {
+      "role": "AXGroup",
+      "label": "private/var/folders/fixture/alpha.md"
+    },
+    {
+      "role": "AXHeading",
+      "label": "测试甲",
+      "element_token": "snapshot:11"
+    },
+    {
+      "role": "AXHeading",
+      "label": "目录",
+      "element_token": "snapshot:14"
+    }
+  ]
+}

@@ -25,7 +25,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "FAIL replay:", err)
 			os.Exit(1)
 		}
-		fmt.Println("PASS replay: archived themes, Wiki and review evidence only, no live desktop check")
+		fmt.Println("PASS replay: archived themes, Wiki, review and tabs evidence only, no live desktop check")
 		return
 	}
 	dir, err := os.MkdirTemp("", "md-preview-evidence-")
@@ -122,11 +122,11 @@ func verify(dir string, offline, required bool) error {
 	if err := desktop(dir); err != nil {
 		return fmt.Errorf("L1: %w", err)
 	}
-	fmt.Println("PASS L1: desktop themes, Wiki and review workflow")
+	fmt.Println("PASS L1: desktop themes, Wiki, review and native document tabs")
 	if err := checkDesktop(dir); err != nil {
 		return fmt.Errorf("L2: %w", err)
 	}
-	fmt.Println("PASS L2: window, accessibility trees, screenshots, review source and baseline")
+	fmt.Println("PASS L2: window, accessibility trees, screenshots, review source and baseline, tab actions")
 	return nil
 }
 

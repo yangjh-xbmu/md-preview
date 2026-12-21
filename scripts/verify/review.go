@@ -299,6 +299,14 @@ func (step reviewStep) checkAction(path string, prev snapshot) error {
 	if step.action == "start" || step.action == "save" {
 		return nil
 	}
+	tool, params, err := step.request(prev)
+	if err != nil {
+		return err
+	}
+	return checkNativeAction(path, tool, params)
+}
+
+func checkNativeAction(path, tool string, params map[string]any) error {
 	var record struct {
 		Tool     string
 		Request  json.RawMessage
@@ -308,10 +316,6 @@ func (step reviewStep) checkAction(path string, prev snapshot) error {
 		}
 	}
 	if err := readJSON(path+"-action.json", &record); err != nil {
-		return err
-	}
-	tool, params, err := step.request(prev)
-	if err != nil {
 		return err
 	}
 	want, err := json.Marshal(params)
@@ -328,6 +332,15 @@ func (step reviewStep) checkAction(path string, prev snapshot) error {
 	if result.Delivery.Mode != "background" {
 		return errors.New("background delivery not established")
 	}
+	if tool == "press_key" && result.Route == "" {
+		return errors.New("missing keyboard route")
+	}
+	if tool == "click" && params["x"] != nil {
+		if result.Route != "synthetic_events" {
+			return errors.New("expected a coordinate click")
+		}
+		return nil
+	}
 	if (tool == "click" || tool == "invoke_menu") != (result.Route == "accessibility") {
 		return errors.New("unexpected AX action route")
 	}
@@ -342,7 +355,14 @@ func checkDesktop(dir string) error {
 	if err := checkReview(review); err != nil {
 		return err
 	}
-	return checkFocus(review)
+	if err := checkFocus(review); err != nil {
+		return err
+	}
+	tabs := filepath.Join(dir, "tabs")
+	if err := checkTabs(tabs); err != nil {
+		return err
+	}
+	return checkFocus(tabs)
 }
 
 func checkFocus(dir string) error {
@@ -372,9 +392,9 @@ func checkFocus(dir string) error {
 				return errors.New("missing final focus")
 			}
 			if pid != start || len(lines) > 2 {
-				fmt.Println("FOCUS: foreground changed during isolated review; shared desktop remains unsafe. See review/focus.log")
+				fmt.Println("FOCUS: foreground changed on the isolated desktop. See", filepath.Join(dir, "focus.log"))
 			} else {
-				fmt.Println("FOCUS: no foreground change observed during isolated review")
+				fmt.Println("FOCUS: no foreground change observed during", filepath.Base(dir))
 			}
 		default:
 			if event != "activation" {

@@ -161,11 +161,14 @@ func (step reviewStep) act(dir, file string, prev snapshot) error {
 	if err != nil {
 		return err
 	}
+	return nativeAction(filepath.Join(dir, step.name), tool, p)
+}
+
+func nativeAction(path, tool string, p map[string]any) error {
 	var raw json.RawMessage
 	if err := call(tool, p, &raw); err != nil {
 		return err
 	}
-	path := filepath.Join(dir, step.name)
 	data, err := json.Marshal(map[string]any{"tool": tool, "request": p, "response": raw})
 	if err != nil {
 		return err
@@ -173,7 +176,7 @@ func (step reviewStep) act(dir, file string, prev snapshot) error {
 	if err := os.WriteFile(path+"-action.json", data, 0600); err != nil {
 		return err
 	}
-	return step.checkAction(path, prev)
+	return checkNativeAction(path, tool, p)
 }
 
 func (step reviewStep) request(prev snapshot) (string, map[string]any, error) {

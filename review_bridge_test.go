@@ -64,7 +64,7 @@ func TestReviewBridge(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			raw, err := os.ReadFile(filepath.Join(cfg, sourceVersion([]byte(file))+".json"))
+			raw, err := os.ReadFile(filepath.Join(cfg, sourceVersion([]byte(app.currentFilePath()))+".json"))
 			if err != nil {
 				t.Fatal(err)
 			}

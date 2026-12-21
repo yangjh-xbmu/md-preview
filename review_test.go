@@ -170,6 +170,27 @@ func TestReviewSwitchAndClear(t *testing.T) {
 	begin(t, reviewApp(t, dir, other), "X", "Y")
 }
 
+func TestReviewBaselineSharedAcrossDirectoryAliases(t *testing.T) {
+	root := physicalTempDir(t)
+	docs := filepath.Join(root, "docs")
+	path := filepath.Join(docs, "a.md")
+	saveNote(t, path, "A")
+	alias := filepath.Join(root, "alias")
+	requireSymlink(t, docs, alias)
+
+	a := reviewApp(t, filepath.Join(root, "db"), filepath.Join(alias, "a.md"))
+	first := a.LoadMarkdown()
+	if first.Error != "" || first.FilePath != path || first.Review == nil || first.Review.Pending {
+		t.Fatalf("initial review: %+v", first)
+	}
+	saveNote(t, path, "B")
+	reopened := a.SetFile(path)
+	if reopened.Error != "" || reopened.FilePath != first.FilePath {
+		t.Fatalf("reopened review document: %+v", reopened)
+	}
+	begin(t, a, "A", "B")
+}
+
 func TestReviewDoesNotExposeSnapshotsInPreview(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a.md")
 	saveNote(t, path, "SECRET_OLD")
@@ -219,7 +240,7 @@ func TestReviewStoreFailureAndRetry(t *testing.T) {
 	a.LoadMarkdown()
 	saveNote(t, path, "B")
 	pair := begin(t, a, "A", "B")
-	name := filepath.Join(dir, sourceVersion([]byte(path))+".json")
+	name := filepath.Join(dir, sourceVersion([]byte(a.currentFilePath()))+".json")
 	lock, err := os.OpenFile(name+".lock", os.O_RDWR, 0600)
 	if err != nil {
 		t.Fatal(err)
@@ -272,7 +293,7 @@ func TestReviewStaleTokensAndClear(t *testing.T) {
 }
 
 func TestReviewInvalidSwitch(t *testing.T) {
-	dir := t.TempDir()
+	dir := physicalTempDir(t)
 	old, bad := filepath.Join(dir, "old.md"), filepath.Join(dir, "bad.md")
 	saveNote(t, old, "A")
 	saveNote(t, bad, "\xff")
