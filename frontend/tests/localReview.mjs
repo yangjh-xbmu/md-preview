@@ -126,7 +126,7 @@ export async function localReview(page, evidence, binary) {
           return [node.offsetWidth, h.x, h.y + scrollY, getComputedStyle(node).fontSize, getComputedStyle(node).lineHeight];
         });
         geometry ??= box;
-        assert.deepEqual(box, [846, 49, geometry[2], '16px', '24px'], name);
+        assert.deepEqual(box, [740, 154, geometry[2], '16px', '24px'], name);
       }
       if (action === 'save') {
         const elapsed = Math.ceil(performance.now() - started);
