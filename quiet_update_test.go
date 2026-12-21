@@ -18,6 +18,11 @@ import (
 
 func signedServer(t *testing.T, payload []byte) (*App, *atomic.Int32, *atomic.Int32) {
 	t.Helper()
+	return signedServerVersion(t, payload, "0.3.0")
+}
+
+func signedServerVersion(t *testing.T, payload []byte, version string) (*App, *atomic.Int32, *atomic.Int32) {
+	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +37,7 @@ func signedServer(t *testing.T, payload []byte) (*App, *atomic.Int32, *atomic.In
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/manifest.json" {
 			checks.Add(1)
-			fmt.Fprintf(w, `{"schemaVersion":1,"version":"0.3.0","notes":"更新说明","artifacts":[{"url":"md-preview-v0.3.0-darwin-arm64.tar.gz","platform":"darwin","arch":"arm64","size":%d,"digestAlgo":"sha512","digest":"%s","signatureAlgo":"ed25519ph","signature":"%s"}]}`, len(payload), enc(digest[:]), enc(sig))
+			fmt.Fprintf(w, `{"schemaVersion":1,"version":"%s","notes":"更新说明","artifacts":[{"url":"md-preview-v%s-darwin-arm64.tar.gz","platform":"darwin","arch":"arm64","size":%d,"digestAlgo":"sha512","digest":"%s","signatureAlgo":"ed25519ph","signature":"%s"}]}`, version, version, len(payload), enc(digest[:]), enc(sig))
 			return
 		}
 		downloads.Add(1)

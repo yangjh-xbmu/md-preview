@@ -5,7 +5,13 @@ on:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
 
+permissions:
+  contents: read
+
 jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+
   build:
     name: Build ${{ matrix.target }}-${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
@@ -103,18 +109,17 @@ jobs:
           name: md-preview-${{ matrix.target }}-${{ matrix.arch }}
           path: ${{ env.ARCHIVE }}
 
-  release:
-    name: Create Release
-    needs: build
+  sign:
+    name: Sign artifacts
+    needs: [verify, build]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
 
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
           persist-credentials: false
+      - name: Read the original annotated tag
+        run: bash scripts/release-notes.sh "$GITHUB_REF_NAME" > notes.txt
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -138,14 +143,50 @@ jobs:
           trap 'rm "$key"' EXIT
           printf '%s' "${UPDATE_KEY:?Missing signing key}" > "$key"
           unset UPDATE_KEY
-          git for-each-ref --format='%(contents)' "refs/tags/$GITHUB_REF_NAME" > notes.txt
-          if ! grep -q '[^[:space:]]' notes.txt; then git log -1 --format=%s > notes.txt; fi
           files=(artifacts/md-preview-"$GITHUB_REF_NAME"-*)
           test "${#files[@]}" -eq 4
           wails3 updater manifest -version "${GITHUB_REF_NAME#v}" -key "$key" -notes-file notes.txt \
             -url-prefix "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/" \
             -output artifacts/manifest.json "${files[@]}"
           wails3 updater verify -manifest artifacts/manifest.json -publickey update.pub
+          jq -e --rawfile notes notes.txt --arg version "${GITHUB_REF_NAME#v}" \
+            '.notes == $notes and .version == $version and (.artifacts | length == 4)' artifacts/manifest.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-release
+          path: |
+            notes.txt
+            artifacts/
+          retention-days: 2
+
+  release:
+    name: Verify upgrade and publish
+    needs: sign
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-release
+      - name: Rehearse signed exit upgrade in a temporary app
+        env:
+          MD_PREVIEW_TEST_RELEASE_DIR: ${{ github.workspace }}/artifacts
+        run: |
+          npm --prefix frontend ci --registry=https://registry.npmjs.org --replace-registry-host=always --no-audit
+          npm --prefix frontend run build
+          go test -count=1 -v -run '^TestMacReleaseUpgrade$' .
+          bash scripts/release-notes.sh "$GITHUB_REF_NAME" | cmp - notes.txt
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
@@ -153,4 +194,5 @@ jobs:
           name: md-preview ${{ github.ref_name }}
           body_path: notes.txt
           files: artifacts/*
+          fail_on_unmatched_files: true
           draft: false
