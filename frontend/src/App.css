@@ -153,6 +153,7 @@
 .markdown-body > ol { list-style-type: decimal; }
 .markdown-body > ul { list-style-type: disc; }
 
+.fm-container .md-swatch,
 .markdown-body .md-swatch {
   display: inline-block;
   width: 0.9em;
