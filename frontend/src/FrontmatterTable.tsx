@@ -1,13 +1,27 @@
+import type { CSSProperties } from "react";
+import { isColorValue } from "./colorSwatches";
+
 type FrontmatterTableProps = {
   frontmatter: Record<string, unknown> | null | undefined;
 };
 
 const CHIP_MAX = 20;
 
+function renderText(text: string) {
+  const color = text.trim();
+  if (!isColorValue(color)) return text;
+  return (
+    <>
+      <span className="md-swatch" aria-hidden="true" style={{ "--swatch": color } as CSSProperties} />
+      {text}
+    </>
+  );
+}
+
 function renderChip(value: string, index: number): JSX.Element {
   return (
     <span key={index} className="fm-chip">
-      {value}
+      {renderText(value)}
     </span>
   );
 }
@@ -65,7 +79,7 @@ function renderValue(value: unknown): JSX.Element {
     );
   }
 
-  return <span>{text}</span>;
+  return <span>{renderText(text)}</span>;
 }
 
 export default function FrontmatterTable({ frontmatter }: FrontmatterTableProps) {

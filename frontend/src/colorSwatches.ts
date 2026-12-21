@@ -5,6 +5,10 @@ const globals = /^(?:inherit|initial|unset|revert|currentcolor)$/i;
 const colorLabel = /(?:色|透明|\b(?:black|white|gr[ae]y|transparent|color))\s*[:：=]?\s*$/i;
 const numberLabel = /(?:\b(?:issue|pr|ticket)|编号|工单)\s*[:：]?\s*$/i;
 
+export function isColorValue(value: string): boolean {
+	return !globals.test(value) && value.match(candidates)?.[0] === value && CSS.supports("color", value);
+}
+
 function decorate(nodes: Text[], container: Element) {
 	const text = nodes.map(node => node.data).join("");
 	const code = container.matches("code");

@@ -91,5 +91,37 @@ export async function checkSwatches(page, evidence) {
   await page.evaluate(() => window.updatePreview({sequence:104,filePath:'/README.md',html:'<p>更新 #fed</p>'}));
   await page.getByText('更新 #fed').waitFor();
   assert.equal(await swatches.count(), 1);
+  const frontmatter = {
+    colors: {
+      border: '#E5E5E5', 'border-strong': '#CECECE', canvas: '#FFFFFF',
+      'cardinal-red': '#FF4B4B', 'dino-purple': '#AF52DE', 'fox-orange': '#FF9600',
+      primary: '#58CC02', 'sky-blue': '#1CB0F6', 'text-muted': '#777777',
+    },
+    accent: 'rgba(12, 34, 56, .5)', palette: ['#000', 'orange', 'transparent'],
+    url: 'https://example.org/#abc', title: 'The red book', red: 'not a color',
+  };
+  const updateMetadata = (sequence, frontmatter) => page.evaluate(({sequence, frontmatter}) =>
+    window.updatePreview({sequence, filePath:'/README.md',html:'<p>更新 #fed</p>',frontmatter}),
+    {sequence, frontmatter});
+  await updateMetadata(105, frontmatter);
+  const props = page.locator('.fm-container');
+  await props.getByText('#E5E5E5', {exact:true}).waitFor();
+  const markers = props.locator('.md-swatch');
+  for (const theme of themes) {
+    await command(page, theme);
+    assert.deepEqual(await markers.evaluateAll(nodes => nodes.map(n => {
+      if (!n.getBoundingClientRect().width || !getComputedStyle(n).backgroundImage.includes('conic-gradient'))
+        throw Error('Invisible frontmatter swatch');
+      return n.style.getPropertyValue('--swatch');
+    })), [...Object.values(frontmatter.colors), frontmatter.accent, ...frontmatter.palette]);
+    await props.screenshot({path: join(evidence, 'frontmatter-' + theme + '.png')});
+  }
+  await updateMetadata(106, {colors:{primary:'#46A302', border:'invalid'}});
+  await props.getByText('#46A302', {exact:true}).waitFor();
+  assert.equal(await markers.count(), 1);
+  assert.equal(await markers.evaluate(n => n.style.getPropertyValue('--swatch')), '#46A302');
+  assert.equal(await swatches.count(), 1);
+  await updateMetadata(107, null);
+  await props.waitFor({state:'detached'});
   console.log('PASS color swatches, three themes, selection, copy and refresh');
 }
