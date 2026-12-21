@@ -50,6 +50,7 @@ import FrontmatterTable from "./FrontmatterTable";
 import { getTabCycleStep, isFullscreenShortcut, isQuitShortcut } from "./keyboard";
 import { renderMermaidBlocks, reinitForTheme } from "./mermaid";
 import { clearSession, loadSession, saveSession, type TabSession } from "./session";
+import { rememberClosed, takeClosed, type ClosedTab } from "./closedTabs";
 import {
 	activateTab,
 	closeTab,
@@ -223,6 +224,8 @@ function App() {
 	const [actionMessage, setActionMessage] = useState("");
 	const [switchError, setSwitchError] = useState("");
 	const [tabsState, setTabsState] = useState<TabsState>(initialTabsState);
+	const [closedTabs, setClosedTabs] = useState<ClosedTab[]>([]);
+	const [dialogOpen, setDialogOpen] = useState(false);
 	const [activeTabRevealSeq, setActiveTabRevealSeq] = useState(0);
 	const [pathInputOpen, setPathInputOpen] = useState(false);
 	const [pathDraft, setPathDraft] = useState("");
@@ -235,6 +238,7 @@ function App() {
 	const [updateStatus, setUpdateStatus] = useState<UpdateStatus>(initialUpdateStatus);
 	const [reviewMode, setReviewMode] = useState("阅读");
 	const tabsStateRef = useRef<TabsState>(initialTabsState);
+	const closedTabsRef = useRef<ClosedTab[]>([]);
 	const readingRef = useRef(true);
 	const rootRef = useRef<HTMLDivElement | null>(null);
 	const tabBarShellRef = useRef<HTMLDivElement | null>(null);
@@ -258,6 +262,17 @@ function App() {
 	const commitTabs = (next: TabsState) => {
 		tabsStateRef.current = next;
 		setTabsState(next);
+	};
+
+	const commitClosedTabs = (next: ClosedTab[]) => {
+		closedTabsRef.current = next;
+		setClosedTabs(next);
+	};
+
+	const forgetClosed = (filePath: string) => {
+		if (!filePath || closedTabsRef.current.length === 0) return;
+		const { entry, remaining } = takeClosed(closedTabsRef.current, filePath);
+		if (entry) commitClosedTabs(remaining);
 	};
 
 	const persistSession = (state: TabsState) => {
@@ -330,7 +345,10 @@ function App() {
 		if (!active && next.filePath) {
 			const opened = openTab(tabsStateRef.current, next.filePath);
 			commitTabs(opened.state);
-			if (!next.error) persistSession(opened.state);
+			if (!next.error) {
+				persistSession(opened.state);
+				forgetClosed(next.filePath);
+			}
 			active = opened.tab;
 		}
 		if (active && next.filePath && next.filePath !== active.filePath) {
@@ -474,6 +492,7 @@ function App() {
 		if (!sameFileRefresh) {
 			scheduleScrollRestore(targetScrollY);
 		}
+		forgetClosed(next.filePath);
 		userFileActionRef.current = true;
 		documentReceivedRef.current = true;
 		if (next.sequence > lastSequence.current) {
@@ -1173,15 +1192,18 @@ function App() {
 			return;
 		}
 		const hadFocus = restoreFocus || !!document.activeElement?.closest(`[data-tab-id="${tabId}"]`);
+		const closingTab = current.tabs[closedIndex];
 		if (current.activeId !== tabId) {
 			commitTabs(plan.state);
 			persistSession(plan.state);
+			commitClosedTabs(rememberClosed(closedTabsRef.current, { filePath: closingTab.filePath, scrollY: closingTab.scrollY }));
 			if (hadFocus && plan.state.tabs.length > 0) {
 				const focusTarget = plan.state.tabs[Math.min(closedIndex, plan.state.tabs.length - 1)];
 				focusTabLater(focusTarget.id);
 			}
 			return;
 		}
+		const closingScrollY = currentLeavingScrollY() ?? closingTab.scrollY;
 		const candidates = [
 			plan.nextActiveTab,
 			...plan.state.tabs.filter((tab) => tab.id !== plan.nextActiveTab?.id),
@@ -1195,6 +1217,7 @@ function App() {
 				suppressError: true,
 			});
 			if (result.ok) {
+				commitClosedTabs(rememberClosed(closedTabsRef.current, { filePath: closingTab.filePath, scrollY: closingScrollY }));
 				if (skippedLabels.length > 0) {
 					setSwitchError(`已跳过无法读取的标签（${skippedLabels.join("、")}）：${lastError}`);
 				} else {
@@ -1220,6 +1243,43 @@ function App() {
 			const active = getActiveTab(tabsStateRef.current);
 			if (!active) return;
 			await closeTabByIdNow(active.id, !!document.activeElement?.closest(".md-tab-list"));
+		});
+
+	const reopenClosedTab = (filePath?: string) =>
+		enqueueFileOp(async () => {
+			if (isInteractionLocked()) return;
+			const { entry } = takeClosed(closedTabsRef.current, filePath);
+			if (!entry) return;
+			const current = tabsStateRef.current;
+			const alreadyOpen = current.tabs.find((tab) => tab.filePath === entry.filePath);
+			if (alreadyOpen) {
+				forgetClosed(entry.filePath);
+				if (alreadyOpen.id === current.activeId) return;
+				const result = await runSwitch("activate", () => SetFile(alreadyOpen.filePath), {
+					targetTabId: alreadyOpen.id,
+					suppressError: true,
+				});
+				if (result.ok) {
+					setActionMessage(`已切换到 ${fileBaseName(alreadyOpen.filePath)}`);
+				} else if (result.error) {
+					setSwitchError(result.error);
+				}
+				return;
+			}
+			const result = await runSwitch("open", () => SetFile(entry.filePath), { suppressError: true });
+			if (result.ok && result.payload) {
+				forgetClosed(entry.filePath);
+				setActionMessage(
+					result.created
+						? `已重新打开 ${fileBaseName(result.payload.filePath)}`
+						: `已切换到 ${fileBaseName(result.payload.filePath)}`,
+				);
+				return;
+			}
+			if (isReviewLocked()) return;
+			forgetClosed(entry.filePath);
+			const message = result.error || "Failed to load Markdown file.";
+			setSwitchError(`无法重新打开 ${fileBaseName(entry.filePath)}：${message}`);
 		});
 
 	const handlePathSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -1444,6 +1504,20 @@ function App() {
 	}, [hasTabs]);
 
 	useEffect(() => {
+		const sync = () => setDialogOpen(!!document.querySelector("dialog[open]"));
+		sync();
+		if (typeof MutationObserver === "undefined") return;
+		const observer = new MutationObserver(sync);
+		observer.observe(document.body, {
+			subtree: true,
+			childList: true,
+			attributes: true,
+			attributeFilter: ["open"],
+		});
+		return () => observer.disconnect();
+	}, []);
+
+	useEffect(() => {
 		if (!payload.review?.epoch && activeTab) {
 			void Window.SetTitle(activeTab.title);
 		}
@@ -1452,6 +1526,7 @@ function App() {
 	const dispatch = useNativeMenu("app", {
 		打开: { run: () => void openMarkdownFile(), enabled: reading },
 		关闭标签: { run: () => void closeActiveTab(), enabled: reading && hasTabs },
+		重新打开关闭的标签页: { run: () => void reopenClosedTab(), enabled: reading && !dialogOpen && closedTabs.length > 0 },
 		导出: { run: () => void exportHtml(), enabled: reading && loaded && !switching },
 		打印: { run: printToPdf, enabled: reading && loaded && !switching },
 		目录: { run: toggleToc, enabled: canToggleToc, checked: tocVisible && canToggleToc },

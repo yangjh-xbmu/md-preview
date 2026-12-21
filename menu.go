@@ -46,6 +46,7 @@ func buildMenu(platform string, review bool, send func(string)) (*application.Me
 	file := root.AddSubmenu("文件")
 	bind("打开", file.Add("打开…").SetAccelerator("CmdOrCtrl+o"))
 	bind("关闭标签", file.Add("关闭标签").SetAccelerator("CmdOrCtrl+w"))
+	bind("重新打开关闭的标签页", file.Add("重新打开关闭的标签页").SetAccelerator("CmdOrCtrl+Shift+t"))
 	file.AddSeparator()
 	bind("导出", file.Add("导出 HTML…").SetAccelerator("CmdOrCtrl+s"))
 	bind("打印", file.Add("打印或导出 PDF…").SetAccelerator("CmdOrCtrl+p"))

@@ -39,7 +39,7 @@ func TestReadOnlyEditMenu(t *testing.T) {
 func TestMenuShortcuts(t *testing.T) {
 	_, items := buildMenu("", true, func(string) {})
 	for id, shortcut := range map[string]string{
-		"打开": "CmdOrCtrl+o", "关闭标签": "CmdOrCtrl+w", "导出": "CmdOrCtrl+s", "打印": "CmdOrCtrl+p",
+		"打开": "CmdOrCtrl+o", "关闭标签": "CmdOrCtrl+w", "重新打开关闭的标签页": "CmdOrCtrl+Shift+t", "导出": "CmdOrCtrl+s", "打印": "CmdOrCtrl+p",
 		"目录": "CmdOrCtrl+t", "全屏": "F11",
 		"后退": "OptionOrAlt+left", "前进": "OptionOrAlt+right",
 		"上一个标签": "Ctrl+Shift+tab", "下一个标签": "Ctrl+tab",
@@ -58,7 +58,7 @@ func TestMenuProjection(t *testing.T) {
 		t.Fatal("review exposed without --review")
 	}
 	_, items := buildMenu("", true, func(string) {})
-	for _, id := range []string{"打开", "关闭标签", "导出", "打印", "目录", "全屏", "后退", "前进", "上一个标签", "下一个标签", "Light", "Dark", "Sepia", "阅读", "修订", "对照", "排版", "源码", "上一处", "下一处", "查看最新变化", "标记已阅", "清除基线", "自动更新", "检查更新", "重启安装"} {
+	for _, id := range []string{"打开", "关闭标签", "重新打开关闭的标签页", "导出", "打印", "目录", "全屏", "后退", "前进", "上一个标签", "下一个标签", "Light", "Dark", "Sepia", "阅读", "修订", "对照", "排版", "源码", "上一处", "下一处", "查看最新变化", "标记已阅", "清除基线", "自动更新", "检查更新", "重启安装"} {
 		if items[id] == nil || items[id].Enabled() {
 			t.Fatalf("missing or prematurely enabled: %s", id)
 		}
