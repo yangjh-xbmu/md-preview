@@ -93,16 +93,18 @@ type App struct {
 	themeMu      sync.RWMutex
 	localAssets  map[string]string
 
-	updateMu             sync.Mutex
-	updateStatus         UpdateStatus
-	updateSettingsPath   string
-	updateStagingDir     string
-	updateHTTPClient     *http.Client
-	releaseAPIURL        string
-	version              string
-	osName               string
-	archName             string
-	failedUpdateVersions map[string]bool
+	updateMu           sync.Mutex
+	updateStatus       UpdateStatus
+	updateSettingsPath string
+	updateStagingDir   string
+	updateHTTPClient   *http.Client
+	releaseAPIURL      string
+	version            string
+	osName             string
+	archName           string
+	updateOperation    sync.Mutex
+	macArchive         []byte
+	runningBinary      os.FileInfo
 }
 
 const exportHTMLTemplate = `<!doctype html>
@@ -472,6 +474,7 @@ func NewApp(cfg config) (*App, error) {
 }
 
 func (a *App) startup(ctx context.Context) {
+	signalMacUpdateReady()
 	go a.watchForChanges(ctx, func(payload PreviewPayload) {
 		a.desktop.Event.Emit("markdown-updated", payload)
 	})
