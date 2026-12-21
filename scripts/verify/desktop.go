@@ -16,10 +16,14 @@ import (
 )
 
 type element struct {
-	Role  string
-	Label string
-	Value string `json:"value"`
-	Token string `json:"element_token"`
+	Pixels   struct{ X, Y, W, H int } `json:"screenshot_frame"`
+	Role     string
+	Label    string
+	Depth    int
+	Enabled  bool
+	Selected *bool
+	Value    string `json:"value"`
+	Token    string `json:"element_token"`
 }
 
 type snapshot struct {
@@ -275,7 +279,7 @@ func desktop(dir string) error {
 	if err != nil {
 		return err
 	}
-	for _, name := range append(files, "go.mod", "go.sum", "build/package-mac.sh", "build/appicon.png", "Wiki-Demo.md", "README.md") {
+	for _, name := range append(files, "go.mod", "go.sum", "update.pub", "build/package-mac.sh", "build/appicon.png", "Wiki-Demo.md", "README.md") {
 		if err := os.MkdirAll(filepath.Dir(filepath.Join(tmp, name)), 0700); err != nil {
 			return err
 		}
@@ -307,7 +311,10 @@ func desktop(dir string) error {
 	if err := wikiDesktop(tmp, dir, home); err != nil {
 		return err
 	}
-	return reviewDesktop(tmp, filepath.Join(dir, "review"), home, cfg)
+	if err := reviewDesktop(tmp, filepath.Join(dir, "review"), home, cfg); err != nil {
+		return err
+	}
+	return tabsDesktop(tmp, filepath.Join(dir, "tabs"), home)
 }
 
 func wikiDesktop(tmp, dir, home string) error {

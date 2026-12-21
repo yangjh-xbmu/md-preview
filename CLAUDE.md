@@ -41,7 +41,8 @@
 | 自动更新 | `update.go`、`update_cache.go`、`update_darwin.go`、`UpdateDialog.tsx` | L0 检查签名、缓存、进程锁和回滚。无头验证静默提示、用户选择、阅读和审阅恢复 | 未覆盖真实窗口退出及 Windows 在用文件替换 |
 | 桌面加载与 Wiki 跳转 | `Wiki-Demo.md` 的 README 链接 | L1 新打包 macOS 应用，CUA 读取菜单、中文标题和链接，按角色与名称点击，等同一窗口显示 README 标题与正文 | 首次无障碍树可能只有外壳；点击回执可能为 `unverifiable`，必须回读 |
 | 无窗口 UI | `frontend/tests/headless.mjs`、`frontend/tests/tabs.mjs` | 加载正式构建、模拟 Wails 接口，模拟原生菜单命令、核对三主题、Wiki 点击和返回、多标签打开/批量拖入/去重/历史与滚动隔离/sticky 标签栏与不遮挡/切页在途门禁与失败取消恢复/启动竞态/连续快捷键与关闭焦点/坏邻页跳过/审阅边界/窄窗与打印隐藏。标签回归用长文件名在 800px 第三个和 1280px 第十个检查完整当前标签，用坐标点击 ×，覆盖缩窄、重复打开、关闭邻页、后台关闭不选中、全部标签下拉、740px 阅读栏、200px 目录和宽表格/代码内部滚动。查看 ui-*.yaml、ui-*.png 和 tabs-wide-light.png | 主题、Wiki 和多标签使用模拟接口。不会连接用户浏览器或启动 Wails |
-| 原生证据 | `scripts/verify` | L2 校验三种主题唯一选中项、Wiki 跳转、无障碍点击路径、进程窗口、PNG 解码及尺寸。用 `go test ./scripts/verify` 回放正反例 | 视觉质量需查看图片。Windows 尚未接入原生验收 |
+| 原生多标签 | `scripts/verify/tabs.go` | 新实例从目录别名打开 alpha.md，点「打开文件」从系统选择器打开 beta.md，点「关闭 beta.md」回到甲，重开乙后再选甲。最后必须仍只有甲乙两页，标题和正文回到甲 | 仅专用 Mac。按英文首字母选文件，需系统选择器可见两个测试文件。关闭按 AX 框的截图中心坐标点击，边缘命中另测 |
+| 原生证据 | `scripts/verify` | L2 校验三种主题唯一选中项、Wiki 跳转、多标签顺序与关闭控件、无障碍点击路径、进程窗口、PNG 解码及尺寸。用 `go test ./scripts/verify` 回放正反例 | 视觉质量需查看图片。Windows 尚未接入原生验收 |
 
 基础检查用 `-offline`。已有原生证据用 `-replay DIR`，该入口不构建、不启动 GUI，只核对保存的记录。两者和默认无窗口检查均不能证明当前版本的原生桌面行为。
 
@@ -63,6 +64,8 @@ wails3 generate bindings -ts -b -i -names -noevents
 npm --prefix frontend run build
 bash build/package-mac.sh
 ```
+
+多标签实测查看 `tabs/` 的 `start`、`picker-confirm`、`closed`、`again-confirm` 和 `alias-confirm`。每次选文件另存原生面板、按键与回读结果。核对同一进程和窗口的操作 JSON、标签、正文标题与 PNG。打开面板失败、选错文件或同一文件多出标签都要保留现场，结合 `tabs/focus.log` 区分驱动失败与产品故障。缺少 `tabs/` 的历史证据不能通过完整回放。离线运行 `go test ./scripts/verify -run TestTabs` 可检查脱敏的重复标签反例和合成证据。
 
 ## 发布更新
 
