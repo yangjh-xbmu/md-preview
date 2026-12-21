@@ -1,6 +1,40 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+func TestReadOnlyEditMenu(t *testing.T) {
+	root := application.NewMenu()
+	addEditMenu(root)
+	item := root.ItemAt(0)
+	if item == nil || !item.IsSubmenu() || item.Label() != "编辑" || root.ItemAt(1) != nil {
+		t.Fatal("expected a single 编辑 submenu")
+	}
+	edit := item.GetSubmenu()
+	for i, want := range []struct {
+		role  application.Role
+		label string
+		key   string
+	}{
+		{application.Copy, "复制", "CmdOrCtrl+c"},
+		{application.SelectAll, "全选", "CmdOrCtrl+a"},
+	} {
+		got := edit.ItemAt(i)
+		if got == nil || got != edit.FindByRole(want.role) || got.Label() != want.label {
+			t.Errorf("expected native %s at index %d", want.label, i)
+			continue
+		}
+		if key := application.NewMenuItem("").SetAccelerator(want.key).GetAccelerator(); got.GetAccelerator() != key {
+			t.Errorf("%s shortcut = %q, want %q", want.label, got.GetAccelerator(), key)
+		}
+	}
+	if edit.ItemAt(2) != nil {
+		t.Fatal("unexpected extra command in read-only menu")
+	}
+}
 
 func TestMenuProjection(t *testing.T) {
 	_, plain := buildMenu("", false, func(string) {})

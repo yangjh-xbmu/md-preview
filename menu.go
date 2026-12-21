@@ -43,7 +43,7 @@ func buildMenu(platform string, review bool, send func(string)) (*application.Me
 		file.AddSeparator()
 		file.AddRole(application.Quit)
 	} else if platform == "darwin" {
-		root.AddRole(application.EditMenu)
+		addEditMenu(root)
 	}
 	view := root.AddSubmenu("显示")
 	bind("目录", view.AddCheckbox("目录", false).SetAccelerator("CmdOrCtrl+t"))
@@ -77,6 +77,12 @@ func buildMenu(platform string, review bool, send func(string)) (*application.Me
 	bind("检查更新", updates.Add("检查更新"))
 	bind("重启安装", updates.Add("重启并安装"))
 	return root, items
+}
+
+func addEditMenu(root *application.Menu) {
+	edit := root.AddSubmenu("编辑")
+	edit.AddRole(application.Copy).FindByRole(application.Copy).SetLabel("复制")
+	edit.AddRole(application.SelectAll).FindByRole(application.SelectAll).SetLabel("全选")
 }
 
 func (a *App) installMenu() {
