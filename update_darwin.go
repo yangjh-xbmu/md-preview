@@ -18,7 +18,7 @@ import (
 
 const macExecutable = "Contents/MacOS/md-preview"
 
-func (a *App) installMacUpdate(version string) error {
+func (a *App) installMacUpdate(version string, data []byte, launch func() error) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -27,11 +27,7 @@ func (a *App) installMacUpdate(version string) error {
 	if filepath.Ext(target) != ".app" || filepath.Join(target, macExecutable) != exe {
 		return errors.New("请从 md-preview.app 启动")
 	}
-	args := []string{fmt.Sprintf("--watch=%t", a.cfg.Watch), fmt.Sprintf("--review=%t", a.cfg.Review)}
-	if path := a.currentFilePath(); path != "" {
-		args = append(args, "--", path)
-	}
-	return replaceMacBundle(target, a.runningBinary, a.macArchive, version, func() error { return launchMacUpdate(exe, args) })
+	return replaceMacBundle(target, a.runningBinary, data, version, launch)
 }
 
 func replaceMacBundle(target string, running os.FileInfo, data []byte, version string, launch func() error) error {
@@ -132,7 +128,7 @@ func unpackMacBundle(data []byte, dir string) error {
 }
 
 // The old process stays alive until the new window reports runtime readiness.
-func launchMacUpdate(exe string, args []string) error {
+func launchMacUpdate(exe string, args []string, resume string) error {
 	r, w, err := os.Pipe()
 	if err != nil {
 		return err
@@ -140,7 +136,7 @@ func launchMacUpdate(exe string, args []string) error {
 	defer r.Close()
 	cmd := exec.Command(exe, args...)
 	cmd.ExtraFiles = []*os.File{w}
-	cmd.Env = append(os.Environ(), "MD_PREVIEW_UPDATE_PIPE=1")
+	cmd.Env = append(os.Environ(), "MD_PREVIEW_UPDATE_PIPE=1", "MD_PREVIEW_RESUME="+resume)
 	err = cmd.Start()
 	w.Close()
 	if err != nil {

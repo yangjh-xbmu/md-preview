@@ -225,7 +225,7 @@ func TestReviewStoreFailureAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	if err := lockBaseline(lock); err != nil {
+	if err := lockPreviewFile(lock, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.MarkReviewed(pair.Token); err == nil {

@@ -5,6 +5,10 @@ import { useEffect, useRef, useState } from "react";
 import { Application, Browser, Clipboard, Events, Window } from "/wails/runtime.js";
 import {
 	CheckForUpdates,
+	DeferUpdate,
+	GetUpdateResume,
+	SetInstallOnExit,
+	SetAutomaticInstallation,
 	ExportHTMLWithDialog,
 	GetUpdateSettings,
 	GetUpdateStatus,
@@ -39,6 +43,7 @@ import "prismjs/plugins/line-numbers/prism-line-numbers.css";
 import "./App.css";
 import { useNativeMenu } from "./nativeMenu";
 import Review from "./Review";
+import UpdateDialog, { type Resume } from "./UpdateDialog";
 import type * as main from "../bindings/github.com/yangjh-xbmu/md-preview/models";
 import FrontmatterTable from "./FrontmatterTable";
 import { isFullscreenShortcut, isQuitShortcut } from "./keyboard";
@@ -65,15 +70,7 @@ type ThemeName = "github-light" | "github-dark" | "github-sepia";
 
 type CodeBlockLanguage = string;
 
-type UpdateStatus = {
-	state: string;
-	currentVersion: string;
-	latestVersion: string;
-	message: string;
-	downloadedPath: string;
-	releaseURL: string;
-	checkedAt: string;
-};
+type UpdateStatus = main.UpdateStatus;
 
 const fallbackMarkup = "<p>No Markdown file is loaded. Open a file or pass one on the command line.</p>";
 
@@ -87,12 +84,14 @@ function isExternalHref(href: string): boolean {
 }
 
 const initialUpdateStatus: UpdateStatus = {
+	sequence: 0,
 	state: "idle",
+	notes: "",
+	progress: 0,
 	currentVersion: "",
 	latestVersion: "",
-	message: "Automatic updates are enabled.",
-	downloadedPath: "",
-	releaseURL: "",
+	message: "等待检查更新",
+
 	checkedAt: "",
 };
 
@@ -183,7 +182,11 @@ function App() {
 	const [toc, setToc] = useState<TocItem[]>([]);
 	const [tocVisible, setTocVisible] = useState(true);
 	const [actionMessage, setActionMessage] = useState("");
-	const [autoUpdateEnabled, setAutoUpdateEnabledState] = useState(true);
+	const [settings, setSettings] = useState({autoUpdateEnabled: true, installOnExit: true});
+	const [showUpdate, setShowUpdate] = useState(false);
+	const [resume, setResume] = useState<Resume>();
+	const reviewPosition = useRef<Resume>();
+	const restored = useRef(false);
 	const [updateStatus, setUpdateStatus] = useState<UpdateStatus>(initialUpdateStatus);
 	const [reviewMode, setReviewMode] = useState("阅读");
 	const navHistory = useRef<string[]>([]);
@@ -239,7 +242,16 @@ function App() {
 		const loadInitial = async () => {
 			try {
 				const next = await LoadMarkdown();
-				if (mounted) applyPayload(next);
+				if (mounted) {
+					try {
+						const saved = await GetUpdateResume();
+						if (mounted && saved) {
+							const state: Resume = JSON.parse(saved);
+							if (state.version === next.version && state.revision === next.review?.revision) setResume(state);
+						}
+					} catch { /* Ignore malformed restart state. */ }
+					if (mounted) applyPayload(next);
+				}
 			} catch (error) {
 				showLoadError(error instanceof Error ? error.message : "Failed to load Markdown preview.");
 			} finally {
@@ -266,7 +278,7 @@ function App() {
 		const handleUpdateStatus = (nextStatus: UpdateStatus) => {
 			receivedStatus = true;
 			if (mounted) {
-				setUpdateStatus(nextStatus);
+				setUpdateStatus(current => current.sequence > nextStatus.sequence ? current : nextStatus);
 			}
 		};
 		loadInitial();
@@ -274,7 +286,7 @@ function App() {
 			try {
 				const [settings, status] = await Promise.all([GetUpdateSettings(), GetUpdateStatus()]);
 				if (mounted) {
-					setAutoUpdateEnabledState(settings.autoUpdateEnabled);
+					setSettings(settings);
 					if (!receivedStatus) setUpdateStatus(status);
 				}
 			} catch {
@@ -282,7 +294,7 @@ function App() {
 					setUpdateStatus({
 						...initialUpdateStatus,
 						state: "failed",
-						message: "Failed to load update settings.",
+						message: "无法读取更新设置。",
 					});
 				}
 			}
@@ -620,41 +632,32 @@ function App() {
 		}
 	};
 
-	const toggleAutoUpdate = async () => {
-		try {
-			const next = await SetAutoUpdateEnabled(!autoUpdateEnabled);
-			setAutoUpdateEnabledState(next.autoUpdateEnabled);
-			const status = await GetUpdateStatus();
-			setUpdateStatus(status);
-			setActionMessage(status.message);
-		} catch {
-			setActionMessage("Failed to update automatic update setting.");
-		}
-	};
-
 	useEffect(() => {
-		if (updateStatus.state === "failed") setActionMessage("更新失败，" + updateStatus.message);
-	}, [updateStatus]);
+		if (!resume || restored.current || busy || resume.mode !== "阅读") return;
+		const frame = requestAnimationFrame(() => {
+			window.scrollTo(0, resume.scroll);
+			restored.current = true;
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [resume, busy]);
 
 	const checkForUpdates = async () => {
-		try {
-			const status = await CheckForUpdates(true);
-			setUpdateStatus(status);
-			setActionMessage(status.state === "up-to-date" ? status.message : "");
-		} catch {
-			setActionMessage("检查更新失败，请重试。");
-		}
+		setShowUpdate(true);
+		if (updateStatus.state === "ready") return;
+		setUpdateStatus(s => ({...s, state:"checking", message:"正在检查更新…"}));
+		try { setUpdateStatus(await CheckForUpdates(true)); }
+		catch (e) { setUpdateStatus(s => ({...s, state:"failed", message:String(e)})); }
 	};
-
 	const installStagedUpdate = async () => {
-		try {
-			const status = await InstallStagedUpdate();
-			setUpdateStatus(status);
-			setActionMessage("");
-		} catch {
-			setActionMessage("安装更新失败，请重试。");
-		}
+		setShowUpdate(true);
+		const position = reviewPosition.current;
+		const saved: Resume = payload.review && position && position.mode !== "阅读" ? position :
+			{mode:"阅读", scroll:window.scrollY, index:0, source:false, version:payload.version, revision:payload.review?.revision};
+		try { setUpdateStatus(await InstallStagedUpdate(JSON.stringify(saved))); }
+		catch (e) { setUpdateStatus(s => ({...s, state:"failed", message:String(e)})); }
 	};
+	const changeSetting = (operation: Promise<main.UpdateSettings>) =>
+		operation.then(setSettings).catch(() => setActionMessage("无法保存更新设置，请重试。"));
 
 	useEffect(() => {
 		if (!actionMessage) return;
@@ -665,9 +668,11 @@ function App() {
 	const reading = !payload.review?.epoch || reviewMode === "阅读";
 	const canToggleToc = reading || reviewMode !== "对照";
 	const loaded = !!payload.filePath && !payload.error && !busy;
-	const updating = ["checking", "available", "downloading", "installing"].includes(updateStatus.state);
-	const updateNotice = ["downloading", "installing"].includes(updateStatus.state) ? updateStatus.message : "";
-	const notice = updateNotice || actionMessage || (updateStatus.state === "ready" ? updateStatus.message : "");
+	const ready = updateStatus.state === "ready";
+	const available = ready || updateStatus.state === "available";
+	const updating = ["checking", "downloading", "installing"].includes(updateStatus.state);
+	const installable = !navigator.platform.startsWith("Linux");
+	const canInstall = ready && !busy && !payload.review?.updated;
 	const dispatch = useNativeMenu("app", {
 		打开: { run: openMarkdownFile, enabled: reading },
 		导出: { run: exportHtml, enabled: reading && loaded },
@@ -679,9 +684,13 @@ function App() {
 		Sepia: { run: () => setTheme("github-sepia"), checked: theme === "github-sepia" },
 		后退: { run: () => navigateHistory(-1), enabled: reading && navIndex.current > 0 },
 		前进: { run: () => navigateHistory(1), enabled: reading && navIndex.current + 1 < navHistory.current.length },
-		自动更新: { run: toggleAutoUpdate, enabled: !updating, checked: autoUpdateEnabled },
-		检查更新: { run: checkForUpdates, enabled: !updating },
-		重启安装: { run: installStagedUpdate, enabled: reading && updateStatus.state === "ready" },
+		更新入口: {run: () => {}, label: available ? "更新 •" : "更新"},
+		检查更新: {run: checkForUpdates, enabled: !updating, label: updating ? updateStatus.message : ready ? "新版 " + updateStatus.latestVersion + " 已就绪" : "检查更新…"},
+		更新内容: {run: () => setShowUpdate(true), enabled: available, hidden: !available, label: "查看更新内容…"},
+		重启安装: {run: installStagedUpdate, enabled: canInstall, hidden: !ready, label: "立即重启并安装"},
+		自动更新: {run: () => changeSetting(SetAutoUpdateEnabled(!settings.autoUpdateEnabled)), checked: settings.autoUpdateEnabled},
+		退出安装: {run: () => changeSetting(SetInstallOnExit(!settings.installOnExit)), checked: settings.installOnExit, hidden: !installable},
+		当前版本: {run: () => {}, enabled:false, label: "当前版本 " + (updateStatus.currentVersion || "开发版")},
 	});
 
 	const showToc = toc.length > 0 && tocVisible;
@@ -694,10 +703,24 @@ function App() {
 
 	return (
 		<div className={`min-h-screen transition-colors duration-200 md-preview-root theme-shell-${theme}`}>
+			{showUpdate && <UpdateDialog status={updateStatus} auto={settings.autoUpdateEnabled && settings.installOnExit}
+				onClose={() => setShowUpdate(false)} onRetry={checkForUpdates}
+				onAuto={async () => {
+					const enable = !(settings.autoUpdateEnabled && settings.installOnExit);
+					setSettings(await SetAutomaticInstallation(enable));
+				}}
+				onInstall={async () => {
+					if (!canInstall) throw new Error("请先完成当前审阅，或返回阅读后再安装。");
+					await installStagedUpdate();
+				}}
+				onDefer={async skip => {
+					await DeferUpdate(updateStatus.latestVersion, skip);
+					setShowUpdate(false);
+				}} />}
 			<div className="mx-auto flex max-w-[1400px] flex-col gap-3 p-4">
-				{busy || notice ? (
+				{busy || actionMessage ? (
 					<div className="md-preview-status md-preview-panel" role="status">
-						{busy ? statusUnknown : notice}
+						{busy ? statusUnknown : actionMessage}
 					</div>
 				) : null}
 
@@ -710,7 +733,7 @@ function App() {
 				{payload.review?.epoch ? (
 					<Review key={payload.review.epoch} status={payload.review} theme={theme}
 						filePath={payload.filePath} version={payload.version} onPayload={applyPayload}
-						tocVisible={tocVisible} onMode={setReviewMode}>
+						tocVisible={tocVisible} onMode={setReviewMode} resume={resume} position={reviewPosition}>
 						{paper}
 					</Review>
 				) : (

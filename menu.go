@@ -8,14 +8,22 @@ import (
 )
 
 type commandState struct {
-	Enabled bool `json:"enabled"`
-	Checked bool `json:"checked"`
+	Hidden  bool   `json:"hidden"`
+	Label   string `json:"label"`
+	Enabled bool   `json:"enabled"`
+	Checked bool   `json:"checked"`
 }
 type menuItems map[string]*application.MenuItem
 
 func (items menuItems) apply(states map[string]commandState) {
 	for name, state := range states {
 		if item := items[name]; item != nil {
+			if state.Label != "" && item.Label() != state.Label {
+				item.SetLabel(state.Label)
+			}
+			if item.Hidden() != state.Hidden {
+				item.SetHidden(state.Hidden)
+			}
 			if item.Enabled() != state.Enabled {
 				item.SetEnabled(state.Enabled)
 			}
@@ -75,9 +83,15 @@ func buildMenu(platform string, review bool, send func(string)) (*application.Me
 		bind("清除基线", m.Add("清除本机基线…"))
 	}
 	updates := root.AddSubmenu("更新")
+	items["更新入口"] = root.FindByLabel("更新")
+	bind("检查更新", updates.Add("检查更新…"))
+	bind("更新内容", updates.Add("查看更新内容…").SetHidden(true))
+	bind("重启安装", updates.Add("立即重启并安装").SetHidden(true))
+	updates.AddSeparator()
 	bind("自动更新", updates.AddCheckbox("自动检查更新", false))
-	bind("检查更新", updates.Add("检查更新"))
-	bind("重启安装", updates.Add("重启并安装"))
+	bind("退出安装", updates.AddCheckbox("退出时自动安装", false))
+	updates.AddSeparator()
+	items["当前版本"] = updates.Add("当前版本 " + appVersion).SetEnabled(false)
 	return root, items
 }
 

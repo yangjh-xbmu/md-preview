@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { Events } from "/wails/runtime.js";
 
-type Command = { run: () => void; enabled?: boolean; checked?: boolean };
+type Command = { label?: string; hidden?: boolean; run: () => void; enabled?: boolean; checked?: boolean };
 let revision = Date.now();
 
 export function useNativeMenu(group: "app" | "review", commands: Record<string, Command>) {
@@ -13,13 +13,13 @@ export function useNativeMenu(group: "app" | "review", commands: Record<string, 
 		const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
 		if (dialog) {
 			// Native Escape can reach the menu before the WebView.
-			if (id === "阅读") dialog.close();
+			if (id === "阅读" && dialog.dispatchEvent(new Event("cancel", {cancelable:true}))) dialog.close();
 			return;
 		}
 		command.run();
 	}
-	const items = Object.fromEntries(Object.entries(commands).map(([id, { enabled = true, checked = false }]) =>
-		[id, { enabled, checked }]));
+	const items = Object.fromEntries(Object.entries(commands).map(([id, { enabled = true, checked = false, label, hidden }]) =>
+		[id, { enabled, checked, label, hidden }]));
 	const state = JSON.stringify(items);
 	useLayoutEffect(() => {
 		const publish = () => void Events.Emit("menu-state", JSON.stringify({ group, revision: ++revision, items }));
