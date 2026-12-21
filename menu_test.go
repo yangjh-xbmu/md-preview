@@ -1,6 +1,55 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+func TestReadOnlyEditMenu(t *testing.T) {
+	root := application.NewMenu()
+	addEditMenu(root)
+	item := root.ItemAt(0)
+	if item == nil || !item.IsSubmenu() || item.Label() != "编辑" || root.ItemAt(1) != nil {
+		t.Fatal("expected a single 编辑 submenu")
+	}
+	edit := item.GetSubmenu()
+	for i, want := range []struct {
+		role  application.Role
+		label string
+		key   string
+	}{
+		{application.Copy, "复制", "CmdOrCtrl+c"},
+		{application.SelectAll, "全选", "CmdOrCtrl+a"},
+	} {
+		got := edit.ItemAt(i)
+		if got == nil || got != edit.FindByRole(want.role) || got.Label() != want.label {
+			t.Errorf("expected native %s at index %d", want.label, i)
+			continue
+		}
+		if key := application.NewMenuItem("").SetAccelerator(want.key).GetAccelerator(); got.GetAccelerator() != key {
+			t.Errorf("%s shortcut = %q, want %q", want.label, got.GetAccelerator(), key)
+		}
+	}
+	if edit.ItemAt(2) != nil {
+		t.Fatal("unexpected extra command in read-only menu")
+	}
+}
+
+func TestMenuShortcuts(t *testing.T) {
+	_, items := buildMenu("", true, func(string) {})
+	for id, shortcut := range map[string]string{
+		"打开": "CmdOrCtrl+o", "导出": "CmdOrCtrl+s", "打印": "CmdOrCtrl+p",
+		"目录": "CmdOrCtrl+t", "全屏": "F11",
+		"后退": "OptionOrAlt+left", "前进": "OptionOrAlt+right",
+		"阅读": "Escape", "上一处": "k", "下一处": "j",
+	} {
+		want := application.NewMenuItem("").SetAccelerator(shortcut).GetAccelerator()
+		if got := items[id].GetAccelerator(); got != want {
+			t.Errorf("%s shortcut = %q, want %q", id, got, want)
+		}
+	}
+}
 
 func TestMenuProjection(t *testing.T) {
 	_, plain := buildMenu("", false, func(string) {})

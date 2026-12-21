@@ -43,22 +43,22 @@ func buildMenu(platform string, review bool, send func(string)) (*application.Me
 		file.AddSeparator()
 		file.AddRole(application.Quit)
 	} else if platform == "darwin" {
-		root.AddRole(application.EditMenu)
+		addEditMenu(root)
 	}
 	view := root.AddSubmenu("显示")
 	bind("目录", view.AddCheckbox("目录", false).SetAccelerator("CmdOrCtrl+t"))
-	bind("全屏", view.Add("切换全屏"))
+	bind("全屏", view.Add("切换全屏").SetAccelerator("F11"))
 	themes := view.AddSubmenu("主题")
 	for _, name := range []string{"Light", "Dark", "Sepia"} {
 		bind(name, themes.AddRadio(name, false))
 	}
 	nav := root.AddSubmenu("导航")
-	for _, name := range []string{"后退", "前进"} {
-		bind(name, nav.Add(name))
-	}
+	bind("后退", nav.Add("后退").SetAccelerator("OptionOrAlt+left"))
+	bind("前进", nav.Add("前进").SetAccelerator("OptionOrAlt+right"))
 	if review {
 		m := root.AddSubmenu("审阅")
-		for _, name := range []string{"阅读", "修订", "对照"} {
+		bind("阅读", m.AddRadio("阅读", false).SetAccelerator("Escape"))
+		for _, name := range []string{"修订", "对照"} {
 			bind(name, m.AddRadio(name, false))
 		}
 		m.AddSeparator()
@@ -66,7 +66,9 @@ func buildMenu(platform string, review bool, send func(string)) (*application.Me
 			bind(name, m.AddRadio(name, false))
 		}
 		m.AddSeparator()
-		for _, name := range []string{"上一处", "下一处", "查看最新变化", "标记已阅"} {
+		bind("上一处", m.Add("上一处").SetAccelerator("k"))
+		bind("下一处", m.Add("下一处").SetAccelerator("j"))
+		for _, name := range []string{"查看最新变化", "标记已阅"} {
 			bind(name, m.Add(name))
 		}
 		m.AddSeparator()
@@ -77,6 +79,12 @@ func buildMenu(platform string, review bool, send func(string)) (*application.Me
 	bind("检查更新", updates.Add("检查更新"))
 	bind("重启安装", updates.Add("重启并安装"))
 	return root, items
+}
+
+func addEditMenu(root *application.Menu) {
+	edit := root.AddSubmenu("编辑")
+	edit.AddRole(application.Copy).FindByRole(application.Copy).SetLabel("复制")
+	edit.AddRole(application.SelectAll).FindByRole(application.SelectAll).SetLabel("全选")
 }
 
 func (a *App) installMenu() {

@@ -22,7 +22,7 @@ export async function reviewBrowser(page, evidence) {
           sequence,
           filePath: '/lecture.md',
           html: '<p>讲义</p>',
-          review: { epoch: 'doc', pending: true, updated },
+          review: { epoch: 'doc', revision: 'r1', pending: true, updated },
         }),
       );
     app.LoadMarkdown = async () => ({
@@ -38,6 +38,11 @@ export async function reviewBrowser(page, evidence) {
   await dialog.waitFor();
   const next = async () => command(page, '下一处');
   await dialog.locator('h1 ins').waitFor();
+  await command(page, '清除基线');
+  assert.equal(await page.locator('dialog[open]').count(), 1);
+  await command(page, '阅读'); // Native Escape must dismiss only the confirmation.
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+  assert.equal(await dialog.isVisible(), true);
   await next();
   await dialog.locator('strong del').waitFor();
   assert.equal(await dialog.locator('strong del').innerText(), '120');
