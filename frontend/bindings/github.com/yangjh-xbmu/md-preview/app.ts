@@ -37,6 +37,10 @@ export function CurrentVersion(): $CancellablePromise<string> {
     return $Call.ByName("main.App.CurrentVersion");
 }
 
+export function DeferUpdate(version: string, skip: boolean): $CancellablePromise<void> {
+    return $Call.ByName("main.App.DeferUpdate", version, skip);
+}
+
 export function EndReview(token: string): $CancellablePromise<void> {
     return $Call.ByName("main.App.EndReview", token);
 }
@@ -53,6 +57,10 @@ export function ExportMarkdown(path: string): $CancellablePromise<string> {
     return $Call.ByName("main.App.ExportMarkdown", path);
 }
 
+export function GetUpdateResume(): $CancellablePromise<string> {
+    return $Call.ByName("main.App.GetUpdateResume");
+}
+
 export function GetUpdateSettings(): $CancellablePromise<$models.UpdateSettings> {
     return $Call.ByName("main.App.GetUpdateSettings");
 }
@@ -61,8 +69,8 @@ export function GetUpdateStatus(): $CancellablePromise<$models.UpdateStatus> {
     return $Call.ByName("main.App.GetUpdateStatus");
 }
 
-export function InstallStagedUpdate(): $CancellablePromise<$models.UpdateStatus> {
-    return $Call.ByName("main.App.InstallStagedUpdate");
+export function InstallStagedUpdate(resume: string): $CancellablePromise<$models.UpdateStatus> {
+    return $Call.ByName("main.App.InstallStagedUpdate", resume);
 }
 
 /**
@@ -110,11 +118,19 @@ export function SetAutoUpdateEnabled(enabled: boolean): $CancellablePromise<$mod
     return $Call.ByName("main.App.SetAutoUpdateEnabled", enabled);
 }
 
+export function SetAutomaticInstallation(enabled: boolean): $CancellablePromise<$models.UpdateSettings> {
+    return $Call.ByName("main.App.SetAutomaticInstallation", enabled);
+}
+
 /**
  * SetFile updates the target markdown path and reloads the preview.
  */
 export function SetFile(path: string): $CancellablePromise<$models.PreviewPayload> {
     return $Call.ByName("main.App.SetFile", path);
+}
+
+export function SetInstallOnExit(enabled: boolean): $CancellablePromise<$models.UpdateSettings> {
+    return $Call.ByName("main.App.SetInstallOnExit", enabled);
 }
 
 /**

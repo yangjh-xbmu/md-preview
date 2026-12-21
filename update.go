@@ -2,10 +2,13 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto/ed25519"
+	"crypto/x509"
+	_ "embed"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -21,8 +24,11 @@ import (
 
 var appVersion = "dev"
 
+//go:embed update.pub
+var updatePublicKey []byte
+
 const (
-	defaultReleaseAPIURL = "https://api.github.com/repos/yangjh-xbmu/md-preview/releases/latest"
+	defaultReleaseAPIURL = "https://github.com/yangjh-xbmu/md-preview/releases/latest/download/manifest.json"
 	updateEventName      = "update-status-changed"
 	updateCheckTimeout   = 12 * time.Second
 
@@ -39,40 +45,23 @@ const (
 
 type UpdateSettings struct {
 	AutoUpdateEnabled bool `json:"autoUpdateEnabled"`
-}
-
-type updateSettingsFile struct {
-	AutoUpdateEnabled *bool `json:"autoUpdateEnabled,omitempty"`
+	InstallOnExit     bool `json:"installOnExit"`
 }
 
 type UpdateStatus struct {
+	Notes          string `json:"notes"`
+	Progress       int    `json:"progress"`
+	Sequence       uint64 `json:"sequence"`
 	State          string `json:"state"`
 	CurrentVersion string `json:"currentVersion"`
 	LatestVersion  string `json:"latestVersion"`
 	Message        string `json:"message"`
-	DownloadedPath string `json:"downloadedPath"`
-	ReleaseURL     string `json:"releaseURL"`
-	CheckedAt      string `json:"checkedAt"`
-}
 
-type releaseInfo struct {
-	TagName    string         `json:"tag_name"`
-	Name       string         `json:"name"`
-	HTMLURL    string         `json:"html_url"`
-	Draft      bool           `json:"draft"`
-	Prerelease bool           `json:"prerelease"`
-	Assets     []releaseAsset `json:"assets"`
-}
-
-type releaseAsset struct {
-	Name               string `json:"name"`
-	BrowserDownloadURL string `json:"browser_download_url"`
-	Digest             string `json:"digest"`
-	Size               int64  `json:"size"`
+	CheckedAt string `json:"checkedAt"`
 }
 
 func defaultUpdateSettings() UpdateSettings {
-	return UpdateSettings{AutoUpdateEnabled: true}
+	return UpdateSettings{AutoUpdateEnabled: true, InstallOnExit: true}
 }
 
 func defaultUpdateSettingsPath() string {
@@ -83,43 +72,23 @@ func defaultUpdateSettingsPath() string {
 	return filepath.Join(dir, "md-preview", "settings.json")
 }
 
-func defaultUpdateStagingDir() string {
-	return filepath.Join(os.TempDir(), "md-preview-update")
-}
-
 func loadUpdateSettings(path string) UpdateSettings {
 	settings := defaultUpdateSettings()
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return settings
-	}
-
-	var stored updateSettingsFile
-	if err := json.Unmarshal(raw, &stored); err != nil {
-		return settings
-	}
-	if stored.AutoUpdateEnabled != nil {
-		settings.AutoUpdateEnabled = *stored.AutoUpdateEnabled
+	if data, err := os.ReadFile(path); err == nil && json.Unmarshal(data, &settings) != nil {
+		return defaultUpdateSettings()
 	}
 	return settings
 }
 
 func saveUpdateSettings(path string, settings UpdateSettings) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("cannot create settings directory: %w", err)
-	}
-	raw, err := json.MarshalIndent(updateSettingsFile{AutoUpdateEnabled: &settings.AutoUpdateEnabled}, "", "  ")
-	if err != nil {
-		return fmt.Errorf("cannot encode update settings: %w", err)
-	}
-	return os.WriteFile(path, raw, 0o644)
+	return writeUpdateJSON(path, settings)
 }
 
 func newUpdateStatus(version string) UpdateStatus {
 	return UpdateStatus{
 		State:          updateStateIdle,
 		CurrentVersion: normalizeVersion(version),
-		Message:        "Automatic updates are enabled.",
+		Message:        "等待检查更新",
 	}
 }
 
@@ -173,59 +142,20 @@ func parseStableVersion(version string) ([3]int, error) {
 	return parts, nil
 }
 
-func fetchLatestRelease(ctx context.Context, url string, client *http.Client) (releaseInfo, error) {
-	if client == nil {
-		client = http.DefaultClient
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return releaseInfo{}, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "md-preview/"+normalizeVersion(appVersion))
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return releaseInfo{}, fmt.Errorf("cannot check latest release: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return releaseInfo{}, fmt.Errorf("release service returned %s", resp.Status)
-	}
-
-	var release releaseInfo
-	if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
-		return releaseInfo{}, fmt.Errorf("cannot parse release metadata: %w", err)
-	}
-	if release.Draft || release.Prerelease || strings.TrimSpace(release.TagName) == "" {
-		return releaseInfo{}, errors.New("latest release is not a stable public release")
-	}
-	if _, err := parseStableVersion(release.TagName); err != nil {
-		return releaseInfo{}, err
-	}
-	return release, nil
-}
-
-func selectCompatibleReleaseAsset(release releaseInfo, osName, archName string) (releaseAsset, bool) {
-	version := normalizeVersion(release.TagName)
-	ext := ".tar.gz"
-	if osName == "windows" {
-		ext = ".zip"
-	}
-	expected := fmt.Sprintf("md-preview-v%s-%s-%s%s", version, osName, archName, ext)
-	for _, asset := range release.Assets {
-		if asset.Name == expected {
-			return asset, true
-		}
-	}
-	return releaseAsset{}, false
+func automaticUpdateBuild(version string) bool {
+	parts, err := parseStableVersion(version)
+	return err == nil && parts != [3]int{}
 }
 
 func (a *App) initUpdateDefaults() {
 	a.version = normalizeVersion(appVersion)
 	a.releaseAPIURL = defaultReleaseAPIURL
 	a.updateSettingsPath = defaultUpdateSettingsPath()
-	a.updateStagingDir = defaultUpdateStagingDir()
+	if block, _ := pem.Decode(updatePublicKey); block != nil {
+		key, _ := x509.ParsePKIXPublicKey(block.Bytes)
+		a.updateKey, _ = key.(ed25519.PublicKey)
+	}
+	a.updateStagingDir = filepath.Join(filepath.Dir(a.updateSettingsPath), "updates", goruntime.GOOS+"-"+goruntime.GOARCH)
 	a.updateHTTPClient = http.DefaultClient
 	a.osName = goruntime.GOOS
 	a.archName = goruntime.GOARCH
@@ -239,42 +169,27 @@ func (a *App) GetUpdateSettings() UpdateSettings {
 	return loadUpdateSettings(a.updateSettingsPath)
 }
 
-func (a *App) SetAutoUpdateEnabled(enabled bool) UpdateSettings {
-	if !a.updateOperation.TryLock() {
-		return a.GetUpdateSettings()
-	}
-	defer a.updateOperation.Unlock()
-	settings := UpdateSettings{AutoUpdateEnabled: enabled}
-	if err := saveUpdateSettings(a.updateSettingsPath, settings); err != nil {
-		a.setUpdateStatus(UpdateStatus{
-			State:          updateStateFailed,
-			CurrentVersion: a.version,
-			Message:        "Failed to save automatic update setting: " + err.Error(),
-			CheckedAt:      time.Now().Format(time.RFC3339),
-		})
-		return a.GetUpdateSettings()
-	}
+func (a *App) SetAutoUpdateEnabled(enabled bool) (UpdateSettings, error) {
+	return a.changeUpdateSettings(func(s *UpdateSettings) { s.AutoUpdateEnabled = enabled })
+}
 
-	if a.GetUpdateStatus().State == updateStateReady {
-		return a.GetUpdateSettings()
-	}
-	if !enabled {
-		a.setUpdateStatus(UpdateStatus{
-			State:          updateStateDisabled,
-			CurrentVersion: a.version,
-			Message:        "Automatic update checks are disabled.",
-			CheckedAt:      time.Now().Format(time.RFC3339),
-		})
-		return settings
-	}
+func (a *App) SetAutomaticInstallation(enabled bool) (UpdateSettings, error) {
+	return a.changeUpdateSettings(func(s *UpdateSettings) { s.InstallOnExit = enabled; s.AutoUpdateEnabled = enabled })
+}
 
-	a.setUpdateStatus(UpdateStatus{
-		State:          updateStateIdle,
-		CurrentVersion: a.version,
-		Message:        "Automatic updates are enabled.",
-		CheckedAt:      time.Now().Format(time.RFC3339),
-	})
-	return settings
+func (a *App) SetInstallOnExit(enabled bool) (UpdateSettings, error) {
+	return a.changeUpdateSettings(func(s *UpdateSettings) { s.InstallOnExit = enabled })
+}
+
+func (a *App) changeUpdateSettings(change func(*UpdateSettings)) (UpdateSettings, error) {
+	lock, err := a.updateLock("settings.lock", false)
+	if err != nil {
+		return a.GetUpdateSettings(), err
+	}
+	defer lock.Close()
+	s := a.GetUpdateSettings()
+	change(&s)
+	return s, saveUpdateSettings(a.updateSettingsPath, s)
 }
 
 func (a *App) GetUpdateStatus() UpdateStatus {
@@ -288,6 +203,7 @@ func (a *App) setUpdateStatus(status UpdateStatus) UpdateStatus {
 		status.CurrentVersion = a.version
 	}
 	a.updateMu.Lock()
+	status.Sequence = a.updateStatus.Sequence + 1
 	a.updateStatus = status
 	a.updateMu.Unlock()
 	if a.desktop != nil {
@@ -296,306 +212,156 @@ func (a *App) setUpdateStatus(status UpdateStatus) UpdateStatus {
 	return status
 }
 
-func (a *App) startUpdateCheckIfEnabled() {
-	if a.version != "dev" {
-		go a.CheckForUpdates(false)
-	}
-}
-
-func (a *App) CheckForUpdates(manual bool) UpdateStatus {
-	if !a.updateOperation.TryLock() {
-		return a.GetUpdateStatus()
-	}
-	defer a.updateOperation.Unlock()
-	if s := a.GetUpdateStatus(); s.State == updateStateInstalling {
-		return s
-	}
-	a.macArchive = nil
-	if !manual && !a.GetUpdateSettings().AutoUpdateEnabled {
-		return a.setUpdateStatus(UpdateStatus{
-			State:          updateStateDisabled,
-			CurrentVersion: a.version,
-			Message:        "Automatic update checks are disabled.",
-			CheckedAt:      time.Now().Format(time.RFC3339),
-		})
-	}
-
-	a.setUpdateStatus(UpdateStatus{
-		State:          updateStateChecking,
-		CurrentVersion: a.version,
-		Message:        "Checking for updates...",
-	})
-
-	if _, err := parseStableVersion(a.version); err != nil {
-		return a.failUpdate("", "", "请使用正式发布版检查更新。")
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
-	defer cancel()
-
-	release, err := fetchLatestRelease(ctx, a.releaseAPIURL, a.updateHTTPClient)
-	if err != nil {
-		return a.failUpdate("", "", err.Error())
-	}
-
-	latest := normalizeVersion(release.TagName)
-	cmp, err := compareStableVersions(a.version, latest)
-	if err != nil {
-		return a.failUpdate(latest, release.HTMLURL, err.Error())
-	}
-	if cmp >= 0 {
-		return a.setUpdateStatus(UpdateStatus{
-			State:          updateStateUpToDate,
-			CurrentVersion: a.version,
-			LatestVersion:  latest,
-			Message:        "已是最新版本 " + a.version + "。",
-			ReleaseURL:     release.HTMLURL,
-			CheckedAt:      time.Now().Format(time.RFC3339),
-		})
-	}
-	asset, ok := selectCompatibleReleaseAsset(release, a.osName, a.archName)
-	if !ok {
-		return a.failUpdate(latest, release.HTMLURL, "No compatible update asset is available for this system.")
-	}
-
-	a.setUpdateStatus(UpdateStatus{
-		State:          updateStateAvailable,
-		CurrentVersion: a.version,
-		LatestVersion:  latest,
-		Message:        "Update " + latest + " is available.",
-		ReleaseURL:     release.HTMLURL,
-	})
-
-	a.setUpdateStatus(UpdateStatus{
-		State:          updateStateDownloading,
-		CurrentVersion: a.version,
-		LatestVersion:  latest,
-		Message:        "正在下载新版 " + latest + "…",
-		ReleaseURL:     release.HTMLURL,
-	})
-
-	downloadCtx, stop := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer stop()
-	staged, err := a.downloadAndStageAsset(downloadCtx, latest, asset)
-	if err != nil {
-		return a.failUpdate(latest, release.HTMLURL, err.Error())
-	}
-
-	return a.setUpdateStatus(UpdateStatus{
-		State:          updateStateReady,
-		CurrentVersion: a.version,
-		LatestVersion:  latest,
-		Message:        "新版 " + latest + " 已下载，请在「更新」中选择「重启并安装」。",
-		DownloadedPath: staged,
-		ReleaseURL:     release.HTMLURL,
-		CheckedAt:      time.Now().Format(time.RFC3339),
-	})
-}
-
-func (a *App) failUpdate(latest, releaseURL, message string) UpdateStatus {
+func (a *App) failUpdate(message string) UpdateStatus {
 	return a.setUpdateStatus(UpdateStatus{
 		State:          updateStateFailed,
 		CurrentVersion: a.version,
-		LatestVersion:  latest,
 		Message:        message,
-		ReleaseURL:     releaseURL,
 		CheckedAt:      time.Now().Format(time.RFC3339),
 	})
 }
 
-func (a *App) downloadAndStageAsset(ctx context.Context, version string, asset releaseAsset) (string, error) {
-	if a.osName != "windows" && a.osName != "darwin" {
-		return "", errors.New("automatic installation is not supported on this platform yet")
-	}
-	if strings.TrimSpace(asset.BrowserDownloadURL) == "" {
-		return "", errors.New("release asset has no download URL")
-	}
+func (a *App) GetUpdateResume() string { return a.resume }
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.BrowserDownloadURL, nil)
-	if err != nil {
-		return "", err
-	}
-	resp, err := a.updateHTTPClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("cannot download update: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("update download returned %s", resp.Status)
-	}
-
-	if a.osName == "darwin" {
-		const maxArchive = 64 << 20
-		if asset.Digest == "" {
-			return "", errors.New("missing release checksum")
-		}
-		data, err := io.ReadAll(io.LimitReader(resp.Body, maxArchive+1))
-		if err != nil {
-			return "", err
-		}
-		if len(data) == 0 || len(data) > maxArchive || asset.Size > 0 && int64(len(data)) != asset.Size {
-			return "", errors.New("invalid macOS update size")
-		}
-		sum := sha256.Sum256(data)
-		if err := verifyAssetDigest(asset.Digest, sum[:]); err != nil {
-			return "", err
-		}
-		a.macArchive = data
-		return "", nil
-	}
-	dir := filepath.Join(a.updateStagingDir, "v"+normalizeVersion(version))
-	if err := os.RemoveAll(dir); err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	archivePath := filepath.Join(dir, asset.Name)
-	out, err := os.Create(archivePath)
-	if err != nil {
-		return "", err
-	}
-	hash := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(out, hash), resp.Body); err != nil {
-		_ = out.Close()
-		return "", err
-	}
-	if err := out.Close(); err != nil {
-		return "", err
-	}
-
-	if err := verifyAssetDigest(asset.Digest, hash.Sum(nil)); err != nil {
-		return "", err
-	}
-	return extractWindowsExecutable(archivePath, dir)
-}
-
-func verifyAssetDigest(digest string, actual []byte) error {
-	digest = strings.TrimSpace(digest)
-	if digest == "" {
-		return nil
-	}
-	expected, ok := strings.CutPrefix(digest, "sha256:")
-	if !ok {
-		return fmt.Errorf("unsupported asset checksum format")
-	}
-	if !strings.EqualFold(expected, hex.EncodeToString(actual)) {
-		return fmt.Errorf("update checksum mismatch")
-	}
-	return nil
-}
-
-func extractWindowsExecutable(archivePath, targetDir string) (string, error) {
-	reader, err := zip.OpenReader(archivePath)
-	if err != nil {
-		return "", fmt.Errorf("cannot open update archive: %w", err)
-	}
-	defer reader.Close()
-
-	for _, file := range reader.File {
-		if filepath.Base(file.Name) != "md-preview.exe" {
-			continue
-		}
-		src, err := file.Open()
-		if err != nil {
-			return "", err
-		}
-		defer src.Close()
-		target := filepath.Join(targetDir, "md-preview.exe")
-		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
-		if err != nil {
-			return "", err
-		}
-		if _, err := io.Copy(out, src); err != nil {
-			_ = out.Close()
-			return "", err
-		}
-		if err := out.Close(); err != nil {
-			return "", err
-		}
-		return target, nil
-	}
-	return "", errors.New("update archive does not contain md-preview.exe")
-}
-
-func (a *App) InstallStagedUpdate() UpdateStatus {
+func (a *App) InstallStagedUpdate(resume string) UpdateStatus {
 	if !a.updateOperation.TryLock() {
 		return a.GetUpdateStatus()
 	}
 	defer a.updateOperation.Unlock()
 	status := a.GetUpdateStatus()
-	if status.State == updateStateInstalling {
+	if status.State != updateStateReady {
 		return status
 	}
-	if status.State == updateStateReady && a.osName == "darwin" && len(a.macArchive) > 0 {
-		status.State = updateStateInstalling
-		status.Message = "正在安装更新…"
-		a.setUpdateStatus(status)
-		if err := a.installMacUpdate(status.LatestVersion); err != nil {
-			return a.failUpdate(status.LatestVersion, status.ReleaseURL, "安装失败："+err.Error())
-		}
-		if a.desktop != nil {
-			go a.desktop.Quit()
-		}
-		return status
-	}
-	if status.State != updateStateReady || status.DownloadedPath == "" {
-		return a.failUpdate(status.LatestVersion, status.ReleaseURL, "No staged update is ready to install.")
-	}
-	if a.osName != "windows" {
-		return a.failUpdate(status.LatestVersion, status.ReleaseURL, "Automatic installation is not supported on this platform yet.")
-	}
-
-	exePath, err := os.Executable()
+	lock, err := a.updateLock("download.lock", false)
 	if err != nil {
-		return a.failUpdate(status.LatestVersion, status.ReleaseURL, "Cannot locate current executable: "+err.Error())
+		return a.failUpdate("另一个窗口正在更新，请稍后重试。")
 	}
-	scriptPath := filepath.Join(filepath.Dir(status.DownloadedPath), "install-md-preview-update.cmd")
-	script := buildWindowsInstallScript(os.Getpid(), status.DownloadedPath, exePath, os.Args[1:])
-	if err := os.WriteFile(scriptPath, []byte(script), 0o755); err != nil {
-		return a.failUpdate(status.LatestVersion, status.ReleaseURL, "Cannot write update installer: "+err.Error())
+	defer lock.Close()
+	c := a.readCache()
+	if c.Release == nil || c.Release.Version != status.LatestVersion {
+		return a.failUpdate("更新版本已改变，请重新检查。")
 	}
-
-	if err := exec.Command("cmd", "/C", "start", "", scriptPath).Start(); err != nil {
-		return a.failUpdate(status.LatestVersion, status.ReleaseURL, "Cannot start update installer: "+err.Error())
+	status.State = updateStateInstalling
+	status.Message = "正在安装更新…"
+	a.setUpdateStatus(status)
+	if err := a.installPackage(status.LatestVersion, a.cachedBytes(c.Release), true, resume); err != nil {
+		c.Later = time.Now().Add(updateInterval)
+		_ = writeUpdateJSON(a.cachePath(), c)
+		return a.failUpdate("安装失败，" + err.Error())
 	}
-
-	final := a.setUpdateStatus(UpdateStatus{
-		State:          updateStateReady,
-		CurrentVersion: a.version,
-		LatestVersion:  status.LatestVersion,
-		Message:        "Installing update after restart...",
-		DownloadedPath: status.DownloadedPath,
-		ReleaseURL:     status.ReleaseURL,
-		CheckedAt:      time.Now().Format(time.RFC3339),
-	})
 	if a.desktop != nil {
-		go func() {
-			time.Sleep(200 * time.Millisecond)
-			a.desktop.Quit()
-		}()
+		go a.desktop.Quit()
 	}
-	return final
+	return status
 }
 
-func buildWindowsInstallScript(pid int, stagedPath, exePath string, args []string) string {
-	quotedArgs := make([]string, 0, len(args))
-	for _, arg := range args {
-		quotedArgs = append(quotedArgs, `"`+strings.ReplaceAll(arg, `"`, `""`)+`"`)
+func (a *App) onUpdateExit() {
+	if a.updateSession == nil {
+		return
 	}
-	return fmt.Sprintf(`@echo off
-setlocal
-set PID=%d
-set "STAGED=%s"
-set "TARGET=%s"
-:wait
-tasklist /FI "PID eq %%PID%%" | find "%%PID%%" >nul
-if not errorlevel 1 (
-  timeout /t 1 /nobreak >nul
-  goto wait
-)
-copy /Y "%%STAGED%%" "%%TARGET%%" >nul
-start "" "%%TARGET%%" %s
-endlocal
-`, pid, stagedPath, exePath, strings.Join(quotedArgs, " "))
+	a.updateSession.Close()
+	if a.GetUpdateStatus().State == updateStateInstalling {
+		return
+	}
+	last, err := a.updateLease(false)
+	if err != nil {
+		return
+	}
+	defer last.Close()
+	lock, err := a.updateLock("download.lock", false)
+	if err != nil {
+		return
+	}
+	defer lock.Close()
+	if r := a.exitUpdate(); r != nil {
+		if err := a.installPackage(r.Version, a.cachedBytes(r), false, ""); err != nil {
+			c := a.readCache()
+			c.Later = time.Now().Add(updateInterval)
+			_ = writeUpdateJSON(a.cachePath(), c)
+			fmt.Fprintln(os.Stderr, "退出安装失败", err)
+		}
+	}
+}
+
+func (a *App) installPackage(version string, data []byte, restart bool, resume string) error {
+	if len(data) == 0 {
+		return errors.New("更新包校验失败，请重新检查更新")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	args := []string{fmt.Sprintf("--watch=%t", a.cfg.Watch), fmt.Sprintf("--review=%t", a.cfg.Review)}
+	if path := a.currentFilePath(); path != "" {
+		args = append(args, "--", path)
+	}
+	launch := func() error {
+		if !restart {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			return exec.CommandContext(ctx, exe, "--help").Run()
+		}
+		if a.osName == "darwin" {
+			return launchMacUpdate(exe, args, resume)
+		}
+		cmd := exec.Command(exe, args...)
+		cmd.Env = append(os.Environ(), "MD_PREVIEW_RESUME="+resume)
+		return cmd.Start()
+	}
+	if a.osName == "darwin" {
+		return a.installMacUpdate(version, data, launch)
+	}
+	if a.osName == "windows" {
+		return replaceWindowsBinary(exe, a.runningBinary, data, launch)
+	}
+	return errors.New("此平台请手动安装更新")
+}
+
+func replaceWindowsBinary(exe string, running os.FileInfo, data []byte, launch func() error) error {
+	current, err := os.Stat(exe)
+	if err != nil || running == nil || !os.SameFile(current, running) {
+		return errors.New("应用已被其他窗口更新")
+	}
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return err
+	}
+	if len(reader.File) != 1 || reader.File[0].Name != "md-preview.exe" || reader.File[0].UncompressedSize64 > 256<<20 {
+		return errors.New("Windows 安装包格式无效")
+	}
+	src, err := reader.File[0].Open()
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dir, err := os.MkdirTemp(filepath.Dir(exe), ".md-update-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(dir)
+	staged := filepath.Join(dir, "md-preview.exe")
+	out, err := os.OpenFile(staged, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0755)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(staged)
+	_, err = io.Copy(out, src)
+	if err = errors.Join(err, out.Close()); err != nil {
+		return err
+	}
+	backup := filepath.Join(dir, "previous.exe")
+	if err = os.Rename(exe, backup); err != nil {
+		return err
+	}
+	if err = os.Rename(staged, exe); err == nil {
+		err = launch()
+	}
+	if err != nil {
+		if restore := os.Rename(backup, exe); restore != nil {
+			return fmt.Errorf("回滚失败，旧版保存在 %s: %w", backup, restore)
+		}
+		return err
+	}
+	os.Remove(backup)
+	return nil
 }

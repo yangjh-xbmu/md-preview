@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 // Override Playwright's npm debug fallbacks before import and keep Chromium local.
@@ -48,7 +48,7 @@ try {
       `,
     });
     if (url.pathname === '/') return route.fulfill({ path: 'dist/index.html' });
-    if (!/^\/assets\/[\w.-]+\.(js|css)$/.test(url.pathname)) return route.abort();
+    if (!/^\/assets\/[\w.-]+\.(js|css|png)$/.test(url.pathname)) return route.abort();
     return route.fulfill({ path: 'dist' + url.pathname });
   });
   await page.addInitScript((methods) => {
@@ -77,7 +77,9 @@ try {
         throw new Error('Unexpected path: ' + path);
       },
       SetTheme: async theme => theme,
-      GetUpdateSettings: async () => ({ autoUpdateEnabled: false }),
+      GetUpdateSettings: async () => ({ autoUpdateEnabled: true, installOnExit: true }),
+      GetUpdateResume: async () => "",
+      SetInstallOnExit: async installOnExit => ({ autoUpdateEnabled:true,installOnExit }),
       GetUpdateStatus: async () => ({ state: 'idle', autoUpdateEnabled: false }),
     };
     if (location.search === '?local') {
@@ -109,20 +111,41 @@ try {
   assert.equal(await page.locator('.md-preview-toc').count(), 0);
   await command(page, '目录');
   await page.evaluate(() => window.updateStatus({ state: 'downloading', message: '正在下载新版' }));
-  await page.getByText('正在下载新版').waitFor({timeout: 2000});
-  assert.equal(await page.evaluate(() => window.items['检查更新'].enabled), false);
+  await page.waitForFunction(() => window.items['检查更新'].enabled === false);
+  assert.equal(await page.getByText('正在下载新版').count(), 0);
   await page.evaluate(() => window.updateStatus({ state: 'failed', message: '校验失败' }));
-  await page.getByText(/校验失败/).waitFor();
+  await page.waitForFunction(() => window.items['检查更新'].enabled);
+  assert.equal(await page.getByText(/校验失败/).count(), 0);
   await page.evaluate(() => {
-    window.previewService.CheckForUpdates = async () => ({state: 'ready', message: '新版已下载'});
-    window.previewService.InstallStagedUpdate = async () => ({state: 'installing', message: '正在安装'});
+    window.ready = {state: 'ready',currentVersion:'0.2.1',latestVersion:'0.3.0',notes:'改善文档阅读体验。\n支持退出时自动安装。',message:'新版已下载'};
+    window.previewService.CheckForUpdates = async () => window.ready;
+    window.previewService.InstallStagedUpdate = async resume => { window.resume = JSON.parse(resume); return {state:'installing',message:'正在安装'}; };
+    window.previewService.DeferUpdate = async (version,skip) => {window.deferred = {version,skip};window.updateStatus({state:'idle'});};
+    window.updateStatus(window.ready);
   });
-  await command(page, '检查更新');
-  await page.getByText('新版已下载').waitFor();
-  await command(page, '重启安装');
-  await page.getByText('正在安装').waitFor();
+  await page.waitForFunction(() => window.items['更新入口'].label === '更新 •');
+  assert.equal(await page.locator('dialog[open]').count(),0);
+  await command(page,'更新内容');
+  const updateDialog=page.getByRole('dialog',{name:/md-preview/});
+  await updateDialog.waitFor();
+  await updateDialog.locator('img').evaluate(img => img.decode());
+  await capture('ui-update');
+  await updateDialog.getByRole('button',{name:'稍后提醒'}).click();
+  assert.deepEqual(await page.evaluate(()=>window.deferred),{version:'0.3.0',skip:false});
+  await command(page,'检查更新');
+  await updateDialog.getByRole('button',{name:'跳过此版本'}).click();
+  assert.equal(await page.evaluate(()=>window.deferred.skip),true);
+  await command(page,'检查更新');
+  await updateDialog.getByRole('button',{name:'立即安装'}).click();
+  await page.getByText('正在安装',{exact:true}).waitFor();
   assert.equal(await page.evaluate(() => window.items['重启安装'].enabled), false);
-  await page.evaluate(() => window.updateStatus({ state: 'idle' }));
+  assert.equal(await page.evaluate(()=>window.resume.mode),'阅读');
+  await page.evaluate(() => window.updateStatus({state:'failed', message:'启动失败，已恢复旧版'}));
+  await updateDialog.getByText(/已恢复旧版/).waitFor();
+  await page.keyboard.press('Escape');
+  await updateDialog.waitFor({state:'hidden'});
+  await page.evaluate(() => window.updateStatus({state:'idle'}));
+  console.log('PASS quiet updates, menu, dialog, defer, skip, install');
   const themes = ['Dark', 'Sepia', 'Light'];
   for (const name of themes) {
     await command(page, name);
@@ -170,6 +193,41 @@ try {
   await page.getByRole('alert').filter({ hasText: 'Damaged baseline' }).waitFor();
   const { reviewBrowser } = await import("./reviewBrowser.mjs");
   await reviewBrowser(page, evidence);
+  await page.addInitScript(pair => {
+    if (!location.search.startsWith('?resume')) return;
+    const app = window.previewService;
+    const reading = location.search === '?resume-reading';
+    app.GetUpdateResume = async () => sessionStorage.getItem('update-resume') || '';
+    app.LoadMarkdown = async () => ({
+      sequence:1, filePath:'/lecture.md', version:location.search === '?resume-changed' ? 'other' : 'v1',
+      html:'<p>讲义</p>'.repeat(100),
+      review: reading ? undefined : {epoch:'doc',revision:'r1',pending:true}
+    });
+    app.ReviewSources = app.BeginReview = async () => pair;
+    app.InstallStagedUpdate = async state => {
+      sessionStorage.setItem('update-resume',state);
+      return {state:'installing',message:'正在安装'};
+    };
+    app.GetUpdateStatus = async () => ({state:'ready', currentVersion:'0.2.1',latestVersion:'0.3.0'});
+  }, JSON.parse(await readFile(join(evidence,'review-pair.json'),'utf8')));
+  await page.goto('https://preview.invalid/?resume-reading');
+  await page.locator('.markdown-body p').first().waitFor();
+  await page.evaluate(()=>window.scrollTo(0,700));
+  await command(page,'重启安装');
+  await page.reload();
+  await page.waitForFunction(()=>window.scrollY===700);
+  await page.goto('https://preview.invalid/?resume');
+  await command(page,'对照');
+  await command(page,'下一处');
+  await command(page,'源码');
+  await command(page,'重启安装');
+  await page.reload();
+  await page.waitForFunction(()=>window.items?.['对照']?.checked && window.items?.['源码']?.checked && window.items?.['上一处']?.enabled);
+  assert.match(await page.locator('.review-result[data-active=true]').innerText(),/120/);
+  await page.goto('https://preview.invalid/?resume-changed');
+  await page.waitForFunction(()=>window.items?.['阅读']?.checked);
+  assert.equal(await page.locator('.review-result[data-active=true]').count(),0);
+  console.log('PASS restart reading scroll, compare source and change index, changed file guard');
   await page.goto('https://preview.invalid/?slow');
   await page.getByText('Backend did not respond', { exact: false }).waitFor();
   await page.evaluate(() => window.finishLoad());

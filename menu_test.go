@@ -62,9 +62,21 @@ func TestMenuProjection(t *testing.T) {
 			t.Fatalf("missing or prematurely enabled: %s", id)
 		}
 	}
-	items.apply(map[string]commandState{"Dark": {true, true}, "标记已阅": {true, false}})
-	items.apply(map[string]commandState{"Dark": {true, false}, "Light": {true, true}, "unknown": {true, false}})
+	items.apply(map[string]commandState{"Dark": {Enabled: true, Checked: true}, "标记已阅": {Enabled: true}})
+	items.apply(map[string]commandState{"Dark": {Enabled: true}, "Light": {Enabled: true, Checked: true}, "unknown": {Enabled: true}})
 	if !items["Light"].Checked() || items["Dark"].Checked() || !items["标记已阅"].Enabled() {
 		t.Fatal("independent state updates lost")
+	}
+}
+
+func TestQuietUpdateMenu(t *testing.T) {
+	root, items := buildMenu("", false, func(string) {})
+	top := root.FindByLabel("更新")
+	if !items["重启安装"].Hidden() || !items["更新内容"].Hidden() {
+		t.Fatal("idle menu exposes actions")
+	}
+	items.apply(map[string]commandState{"更新入口": {Enabled: true, Label: "更新 •"}, "重启安装": {Enabled: true}, "更新内容": {Enabled: true}})
+	if top.Label() != "更新 •" || items["重启安装"].Hidden() || items["更新内容"].Hidden() {
+		t.Fatal("ready menu missing")
 	}
 }

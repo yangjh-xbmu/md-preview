@@ -111,26 +111,43 @@ jobs:
       contents: write
 
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build Wails signing tool
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
       - uses: actions/download-artifact@v4
         with:
           pattern: md-preview-*
           path: artifacts
           merge-multiple: true
 
+      - name: Sign and verify release artifacts
+        env:
+          UPDATE_KEY: ${{ secrets.MD_PREVIEW_UPDATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp)
+          trap 'rm "$key"' EXIT
+          printf '%s' "${UPDATE_KEY:?Missing signing key}" > "$key"
+          unset UPDATE_KEY
+          git for-each-ref --format='%(contents)' "refs/tags/$GITHUB_REF_NAME" > notes.txt
+          if ! grep -q '[^[:space:]]' notes.txt; then git log -1 --format=%s > notes.txt; fi
+          files=(artifacts/md-preview-"$GITHUB_REF_NAME"-*)
+          test "${#files[@]}" -eq 4
+          wails3 updater manifest -version "${GITHUB_REF_NAME#v}" -key "$key" -notes-file notes.txt \
+            -url-prefix "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/" \
+            -output artifacts/manifest.json "${files[@]}"
+          wails3 updater verify -manifest artifacts/manifest.json -publickey update.pub
+
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           name: md-preview ${{ github.ref_name }}
-          body: |
-            ## Changes
-
-            - Markdown preview with goldmark + GFM
-            - Syntax highlighting (Prism.js) with 14 languages
-            - 3 built-in themes (Light, Dark, Sepia)
-            - Table of Contents sidebar
-            - Auto-copy selected text to clipboard
-            - Clean print output (no UI chrome)
-            - Keyboard shortcuts (Ctrl+O Open, Ctrl+S Export, Ctrl+P Print)
-            - Native full-screen toggle (F11 / Option+F11) and Ctrl+Q quit
+          body_path: notes.txt
           files: artifacts/*
           draft: false

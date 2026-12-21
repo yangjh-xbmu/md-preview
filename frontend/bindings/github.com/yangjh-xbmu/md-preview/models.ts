@@ -46,14 +46,16 @@ export interface ReviewStatus {
 
 export interface UpdateSettings {
     "autoUpdateEnabled": boolean;
+    "installOnExit": boolean;
 }
 
 export interface UpdateStatus {
+    "notes": string;
+    "progress": number;
+    "sequence": number;
     "state": string;
     "currentVersion": string;
     "latestVersion": string;
     "message": string;
-    "downloadedPath": string;
-    "releaseURL": string;
     "checkedAt": string;
 }

@@ -103,7 +103,9 @@ type App struct {
 	osName             string
 	archName           string
 	updateOperation    sync.Mutex
-	macArchive         []byte
+	updateKey          []byte
+	updateSession      *os.File
+	resume             string
 	runningBinary      os.FileInfo
 }
 
@@ -478,7 +480,9 @@ func (a *App) startup(ctx context.Context) {
 	go a.watchForChanges(ctx, func(payload PreviewPayload) {
 		a.desktop.Event.Emit("markdown-updated", payload)
 	})
-	a.startUpdateCheckIfEnabled()
+	if automaticUpdateBuild(a.version) {
+		go a.scheduleUpdates(ctx)
+	}
 }
 
 // LoadMarkdown loads the target file and returns rendered HTML.

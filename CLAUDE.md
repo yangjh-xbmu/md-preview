@@ -37,7 +37,7 @@
 | 快捷键、数学公式、Wiki 解析 | `keyboard.ts`、`app.go` | L0 编译并执行键盘测试，运行 KaTeX、MathML 和模拟库解析测试 | 真实 MyNotes 样本依赖特定 Windows 路径，缺失会跳过，见 tests.log |
 | 构建、Mermaid、导出 | `frontend/src`、`ExportHTML` | L0 运行 TypeScript、Vite 及现有导出测试 | 图表外观、打印对话框需专项实测 |
 | 主题选择 | `menu.go`、`nativeMenu.ts` | L1 依次切换三个主题并回到初始主题，每次读取系统菜单核对唯一选中项。查看 `theme-*.json` 和同名截图 | macOS 用进程菜单的 AXMenuItemMarkChar 判定单选状态。键盘焦点和读屏播报需单独检查 |
-| 自动更新 | `update.go` | L0 运行更新测试，使用本地响应和测试文件 | 不覆盖真实安装替换。L1 使用临时设置关闭启动检查 |
+| 自动更新 | `update.go`、`update_cache.go`、`update_darwin.go`、`UpdateDialog.tsx` | L0 检查签名、缓存、进程锁和回滚。无头验证静默提示、用户选择、阅读和审阅恢复 | 未覆盖真实窗口退出及 Windows 在用文件替换 |
 | 桌面加载与 Wiki 跳转 | `Wiki-Demo.md` 的 README 链接 | L1 新打包 macOS 应用，CUA 读取菜单、中文标题和链接，按角色与名称点击，等同一窗口显示 README 标题与正文 | 首次无障碍树可能只有外壳；点击回执可能为 `unverifiable`，必须回读 |
 | 无窗口 UI | `frontend/tests/headless.mjs` | 加载正式构建、模拟 Wails 接口，模拟原生菜单命令、核对三主题、Wiki 点击和返回。查看 ui-*.yaml 和 ui-*.png | 主题和 Wiki 使用模拟接口。不会连接用户浏览器或启动 Wails |
 | 原生证据 | `scripts/verify` | L2 校验三种主题唯一选中项、Wiki 跳转、无障碍点击路径、进程窗口、PNG 解码及尺寸。用 `go test ./scripts/verify` 回放正反例 | 视觉质量需查看图片。Windows 尚未接入原生验收 |
@@ -62,6 +62,12 @@ wails3 generate bindings -ts -b -i -names -noevents
 npm --prefix frontend run build
 bash build/package-mac.sh
 ```
+
+## 发布更新
+
+使用带中文变更说明的附注标签 `vX.Y.Z`。Release 工作流通过 Wails 3.1.0 CLI 为四份安装包分别签名，使用仓库中的 `update.pub` 验证，生成第五个附件 `manifest.json`。清单说明取自标签，客户端按纯文本显示。私钥只保存在 GitHub Actions 的 `MD_PREVIEW_UPDATE_KEY`。已发布的程序固定使用内置公钥，换钥前需规划旧版迁移。
+
+Wails Endpoint 负责选择与下载。客户端在缓存前和安装前均校验 Ed25519ph 签名。更新包和检查时间保存在用户配置目录的 `md-preview/updates/<系统>-<架构>`。应用使用共享文件锁记录活动窗口。退出安装时最后一个进程取得独占锁，以 `--help` 做无窗口启动检查。macOS 立即安装沿用窗口就绪握手。运行桌面验收时使用隔离配置，避免更新实际应用。
 
 ## 约束
 

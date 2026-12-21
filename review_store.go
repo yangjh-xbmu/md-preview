@@ -36,7 +36,7 @@ func updateBaseline(dir, path, expected, source string, clear bool) (baseline, e
 		return baseline{}, err
 	}
 	defer lock.Close()
-	if err = lockBaseline(lock); err != nil {
+	if err = lockPreviewFile(lock, false); err != nil {
 		return baseline{}, fmt.Errorf("cannot lock review baseline: %w", err)
 	}
 	data, err := os.ReadFile(name)

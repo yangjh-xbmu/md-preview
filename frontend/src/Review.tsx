@@ -1,3 +1,4 @@
+import type { Resume } from "./UpdateDialog";
 import { useNativeMenu } from "./nativeMenu";
 import { Window } from "/wails/runtime.js";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -25,6 +26,8 @@ type Props = {
 	onPayload: (p: main.PreviewPayload) => void;
 	tocVisible: boolean;
 	onMode: (mode: string) => void;
+	resume?: Resume;
+	position: {current: Resume | undefined};
 };
 export default function Review({
 	status,
@@ -35,6 +38,8 @@ export default function Review({
 	onPayload,
 	tocVisible,
 	onMode,
+	resume,
+	position,
 }: Props) {
 	const [session, setSession] = useState<Session>();
 	const [split, setSplit] = useState(false);
@@ -99,20 +104,20 @@ export default function Review({
 		const p = await LoadMarkdown();
 		if (p.review?.epoch === status.epoch) onPayload(p);
 	}
-	function open(compare: boolean, latest = false) {
+	function open(compare: boolean, latest = false, saved?: Resume) {
 		if (session && !latest) {
 			setSplit(compare);
 			return;
 		}
-		if (!session) scroll.current = window.scrollY;
+		if (!session) scroll.current = saved?.scroll ?? window.scrollY;
 		void run(async () => {
 			const pair = await BeginReview(status.epoch);
 			try {
 				const changes = buildReviewDiff(pair);
 				setSession({ pair, changes });
-				setIndex(0);
+				setIndex(Math.max(0, Math.min(saved?.index ?? 0, changes.length - 1)));
 				setSplit(compare);
-				setSource(false);
+				setSource(saved?.source ?? false);
 			} catch (e) {
 				setSession(undefined);
 				await EndReview(pair.token);
@@ -121,6 +126,12 @@ export default function Review({
 			if (latest || status.updated) await reload();
 		});
 	}
+	const restored = useRef(false);
+	useEffect(() => {
+		if (!resume || restored.current || resume.mode === "阅读" || !status.pending || resume.version !== version || resume.revision !== status.revision) return;
+		restored.current = true;
+		open(resume.mode === "对照", false, resume);
+	}, [resume, version, status.revision, status.pending]);
 	function finish(action: "clear" | "mark" | "close") {
 		void run(async () => {
 			if (action === "clear") {
@@ -145,7 +156,7 @@ export default function Review({
 	}, [busy, session]);
 	useEffect(() => {
 		function key(e: KeyboardEvent) {
-			if (!session || busy || confirm.current?.open || e.altKey || e.metaKey || e.ctrlKey || e.isComposing)
+			if (!session || busy || document.querySelector("dialog[open]") || e.altKey || e.metaKey || e.ctrlKey || e.isComposing)
 				return;
 			if (e.key === "Escape") finish("close");
 			else if (e.key === "j" || e.key === "k")
@@ -210,7 +221,11 @@ export default function Review({
 	const updated = !!session && status.updated;
 	const showOutline = !split && tocVisible && outline.length > 0;
 	const canReview = !disabled && (!!session || status.pending);
-	useLayoutEffect(() => { onMode(mode); }, [mode, onMode]);
+	useLayoutEffect(() => {
+		onMode(mode);
+		position.current = {mode, index, source, scroll: scroll.current ?? 0, version, revision:status.revision};
+		return () => { position.current = undefined; };
+	}, [mode, onMode, index, source, version, status.revision]);
 	useEffect(() => {
 		void Window.SetTitle([title, badge, updated && "有新版本"].filter(Boolean).join(" · "));
 	}, [title, badge, updated]);

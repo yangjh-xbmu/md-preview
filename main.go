@@ -151,7 +151,13 @@ func newDesktopApp(app *App, userDataDir string) *application.App {
 		Mac:      application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
 		Windows:  application.WindowsOptions{WebviewUserDataPath: userDataDir, AdditionalBrowserArgs: []string{"--disable-gpu"}},
 	})
+	app.resume = os.Getenv("MD_PREVIEW_RESUME")
+	os.Unsetenv("MD_PREVIEW_RESUME")
 	app.desktop = desktop
+	if automaticUpdateBuild(app.version) {
+		app.updateSession, _ = app.updateLease(true)
+		desktop.OnShutdown(app.onUpdateExit)
+	}
 	app.window = desktop.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "md-preview", Width: 1280, Height: 840, URL: "/", EnableFileDrop: true,
 		BackgroundColour: application.NewRGB(14, 17, 22),

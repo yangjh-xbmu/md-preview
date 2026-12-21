@@ -115,10 +115,10 @@ func TestMacUpdateHandshake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := launchMacUpdate(exe, []string{"-test.run=^TestMacUpdateHandshake$", "--", "中文 $file.md"}); err != nil {
+	if err := launchMacUpdate(exe, []string{"-test.run=^TestMacUpdateHandshake$", "--", "中文 $file.md"}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := launchMacUpdate("/usr/bin/false", nil); err == nil {
+	if err := launchMacUpdate("/usr/bin/false", nil, ""); err == nil {
 		t.Fatal("failed launch signalled ready")
 	}
 }
