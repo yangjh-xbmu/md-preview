@@ -423,13 +423,54 @@ export async function runTabsTests(browser, outDir) {
   assert.ok(!stickyMetrics.bg.startsWith('rgba(') || stickyMetrics.bg.endsWith(', 1)'), `tab bar background must be opaque, got ${stickyMetrics.bg}`);
   assert.ok(stickyMetrics.tocTop === null || stickyMetrics.tocTop >= stickyMetrics.bottom - 1, 'sticky TOC must not overlap sticky tab bar');
 
-  // TOC heading jump clears sticky tab bar
+  // TOC heading jump clears sticky tab bar and finishes smooth scrolling at scroll-margin-top
+  await page.evaluate(() => {
+    const state = { ended: false, y: window.scrollY, stable: 0 };
+    const onScroll = () => { state.ended = false; state.stable = 0; };
+    const onScrollEnd = () => { state.ended = true; };
+    state.cleanup = () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('scrollend', onScrollEnd);
+      delete window.__tocScrollState;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('scrollend', onScrollEnd, { passive: true });
+    window.__tocScrollState = state;
+  });
   await page.locator('.md-preview-toc a', { hasText: '中段标题' }).click();
   await page.waitForFunction(() => {
     const shell = document.querySelector('.md-tabbar-shell');
     const h = document.getElementById('mid-section');
-    return shell && h && h.getBoundingClientRect().top >= shell.getBoundingClientRect().bottom - 1;
+    const state = window.__tocScrollState;
+    if (!shell || !h || !state) return false;
+    const hTop = h.getBoundingClientRect().top;
+    const shellBottom = shell.getBoundingClientRect().bottom;
+    const marginTop = parseFloat(getComputedStyle(h).scrollMarginTop);
+    const y = window.scrollY;
+    state.stable = Math.abs(y - state.y) < 0.5 ? state.stable + 1 : 0;
+    state.y = y;
+    return (
+      state.ended &&
+      Number.isFinite(marginTop) &&
+      hTop >= shellBottom - 1 &&
+      Math.abs(hTop - marginTop) <= 1.5 &&
+      state.stable >= 2
+    );
   });
+  const tocJump = await page.evaluate(() => {
+    window.__tocScrollState?.cleanup();
+    const shell = document.querySelector('.md-tabbar-shell');
+    const h = document.getElementById('mid-section');
+    return {
+      scrollY: window.scrollY,
+      hTop: h.getBoundingClientRect().top,
+      shellBottom: shell.getBoundingClientRect().bottom,
+      marginTop: parseFloat(getComputedStyle(h).scrollMarginTop),
+    };
+  });
+  assert.ok(tocJump.scrollY > 650, `TOC jump must scroll past 650px: ${JSON.stringify(tocJump)}`);
+  assert.ok(tocJump.hTop >= tocJump.shellBottom - 1, `TOC jump heading must clear sticky tab bar: ${JSON.stringify(tocJump)}`);
+  assert.ok(Math.abs(tocJump.hTop - tocJump.marginTop) <= 1.5, `TOC jump heading must settle at scroll-margin-top: ${JSON.stringify(tocJump)}`);
 
   // Restore scroll to 650px, mouse-click Beta tab, then mouse-click Alpha back -> restores 650px
   await page.evaluate(() => window.scrollTo(0, 650));
