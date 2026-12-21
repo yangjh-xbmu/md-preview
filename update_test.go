@@ -3,7 +3,6 @@ package main
 import (
 	"archive/zip"
 	"bytes"
-	"net/http"
 	"path/filepath"
 	"testing"
 )
@@ -100,6 +99,5 @@ func newTestUpdateApp(t *testing.T, version string) *App {
 	app.updateStagingDir = filepath.Join(t.TempDir(), "stage")
 	app.osName = "windows"
 	app.archName = "amd64"
-	app.updateHTTPClient = http.DefaultClient
 	return app
 }

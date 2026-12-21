@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -156,7 +155,7 @@ func (a *App) initUpdateDefaults() {
 		a.updateKey, _ = key.(ed25519.PublicKey)
 	}
 	a.updateStagingDir = filepath.Join(filepath.Dir(a.updateSettingsPath), "updates", goruntime.GOOS+"-"+goruntime.GOARCH)
-	a.updateHTTPClient = http.DefaultClient
+	a.updateHTTPClient = newUpdateHTTPClient(systemUpdateProxy)
 	a.osName = goruntime.GOOS
 	a.archName = goruntime.GOARCH
 	if path, err := os.Executable(); err == nil {
