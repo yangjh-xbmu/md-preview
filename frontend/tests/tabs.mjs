@@ -1010,6 +1010,31 @@ export async function runTabsTests(browser, outDir) {
   assert.equal(await page.getByRole('alert').count(), 0);
   console.log('PASS startup races');
 
+  // A delayed empty startup must neither suppress restoration on an idle
+  // watcher event nor supersede a newer user request that failed.
+  await page.goto('https://preview.invalid/?race-empty');
+  await page.waitForFunction(() => typeof window.releaseInitialLoad === 'function');
+  await page.evaluate(() => {
+    window.emitEvent('markdown-updated', {
+      sequence: 1, filePath: '', error: 'No Markdown file path configured. Run with md-preview <file.md>.',
+    });
+    window.releaseInitialLoad();
+  });
+  await page.getByRole('heading', { name: 'Beta 初始' }).waitFor();
+  assert.equal(await page.getByRole('tab').count(), 1);
+  console.log('PASS empty watcher before startup');
+
+  await page.reload();
+  await page.waitForFunction(() => typeof window.releaseInitialLoad === 'function');
+  await page.evaluate(() => window.tabTest.drop(['/missing.md']));
+  await page.getByRole('alert').filter({ hasText: 'file does not exist' }).waitFor();
+  await page.evaluate(() => window.releaseInitialLoad());
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await page.getByRole('alert').count(), 1);
+  assert.equal(await page.getByRole('tab').count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.setFileCalls), ['/missing.md']);
+  console.log('PASS failed drop takes precedence over saved tabs');
+
   // --- Review boundary: tab switch/open/close blocked while reviewing, and review locked while open dialog active ---
   await page.goto('https://preview.invalid/?review');
   await page.getByRole('heading', { name: '审阅文档 A' }).waitFor();
