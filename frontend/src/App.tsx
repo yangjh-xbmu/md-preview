@@ -262,7 +262,9 @@ function App() {
 				setActionMessage(message);
 			}
 		};
+		let receivedStatus = false;
 		const handleUpdateStatus = (nextStatus: UpdateStatus) => {
+			receivedStatus = true;
 			if (mounted) {
 				setUpdateStatus(nextStatus);
 			}
@@ -273,7 +275,7 @@ function App() {
 				const [settings, status] = await Promise.all([GetUpdateSettings(), GetUpdateStatus()]);
 				if (mounted) {
 					setAutoUpdateEnabledState(settings.autoUpdateEnabled);
-					setUpdateStatus(status);
+					if (!receivedStatus) setUpdateStatus(status);
 				}
 			} catch {
 				if (mounted) {
@@ -630,13 +632,17 @@ function App() {
 		}
 	};
 
+	useEffect(() => {
+		if (updateStatus.state === "failed") setActionMessage("更新失败，" + updateStatus.message);
+	}, [updateStatus]);
+
 	const checkForUpdates = async () => {
 		try {
 			const status = await CheckForUpdates(true);
 			setUpdateStatus(status);
-			setActionMessage(status.message);
+			setActionMessage(status.state === "up-to-date" ? status.message : "");
 		} catch {
-			setActionMessage("Failed to check for updates.");
+			setActionMessage("检查更新失败，请重试。");
 		}
 	};
 
@@ -644,9 +650,9 @@ function App() {
 		try {
 			const status = await InstallStagedUpdate();
 			setUpdateStatus(status);
-			setActionMessage(status.message);
+			setActionMessage("");
 		} catch {
-			setActionMessage("Failed to install staged update.");
+			setActionMessage("安装更新失败，请重试。");
 		}
 	};
 
@@ -659,6 +665,9 @@ function App() {
 	const reading = !payload.review?.epoch || reviewMode === "阅读";
 	const canToggleToc = reading || reviewMode !== "对照";
 	const loaded = !!payload.filePath && !payload.error && !busy;
+	const updating = ["checking", "available", "downloading", "installing"].includes(updateStatus.state);
+	const updateNotice = ["downloading", "installing"].includes(updateStatus.state) ? updateStatus.message : "";
+	const notice = updateNotice || actionMessage || (updateStatus.state === "ready" ? updateStatus.message : "");
 	const dispatch = useNativeMenu("app", {
 		打开: { run: openMarkdownFile, enabled: reading },
 		导出: { run: exportHtml, enabled: reading && loaded },
@@ -670,8 +679,8 @@ function App() {
 		Sepia: { run: () => setTheme("github-sepia"), checked: theme === "github-sepia" },
 		后退: { run: () => navigateHistory(-1), enabled: reading && navIndex.current > 0 },
 		前进: { run: () => navigateHistory(1), enabled: reading && navIndex.current + 1 < navHistory.current.length },
-		自动更新: { run: toggleAutoUpdate, checked: autoUpdateEnabled },
-		检查更新: { run: checkForUpdates, enabled: updateStatus.state !== "checking" },
+		自动更新: { run: toggleAutoUpdate, enabled: !updating, checked: autoUpdateEnabled },
+		检查更新: { run: checkForUpdates, enabled: !updating },
 		重启安装: { run: installStagedUpdate, enabled: reading && updateStatus.state === "ready" },
 	});
 
@@ -686,9 +695,9 @@ function App() {
 	return (
 		<div className={`min-h-screen transition-colors duration-200 md-preview-root theme-shell-${theme}`}>
 			<div className="mx-auto flex max-w-[1400px] flex-col gap-3 p-4">
-				{busy || actionMessage ? (
+				{busy || notice ? (
 					<div className="md-preview-status md-preview-panel" role="status">
-						{busy ? statusUnknown : actionMessage}
+						{busy ? statusUnknown : notice}
 					</div>
 				) : null}
 

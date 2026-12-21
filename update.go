@@ -33,6 +33,7 @@ const (
 	updateStateAvailable   = "available"
 	updateStateDownloading = "downloading"
 	updateStateReady       = "ready"
+	updateStateInstalling  = "installing"
 	updateStateFailed      = "failed"
 )
 
@@ -225,10 +226,12 @@ func (a *App) initUpdateDefaults() {
 	a.releaseAPIURL = defaultReleaseAPIURL
 	a.updateSettingsPath = defaultUpdateSettingsPath()
 	a.updateStagingDir = defaultUpdateStagingDir()
-	a.updateHTTPClient = &http.Client{Timeout: updateCheckTimeout}
+	a.updateHTTPClient = http.DefaultClient
 	a.osName = goruntime.GOOS
 	a.archName = goruntime.GOARCH
-	a.failedUpdateVersions = map[string]bool{}
+	if path, err := os.Executable(); err == nil {
+		a.runningBinary, _ = os.Stat(path)
+	}
 	a.updateStatus = newUpdateStatus(a.version)
 }
 
@@ -237,6 +240,10 @@ func (a *App) GetUpdateSettings() UpdateSettings {
 }
 
 func (a *App) SetAutoUpdateEnabled(enabled bool) UpdateSettings {
+	if !a.updateOperation.TryLock() {
+		return a.GetUpdateSettings()
+	}
+	defer a.updateOperation.Unlock()
 	settings := UpdateSettings{AutoUpdateEnabled: enabled}
 	if err := saveUpdateSettings(a.updateSettingsPath, settings); err != nil {
 		a.setUpdateStatus(UpdateStatus{
@@ -248,6 +255,9 @@ func (a *App) SetAutoUpdateEnabled(enabled bool) UpdateSettings {
 		return a.GetUpdateSettings()
 	}
 
+	if a.GetUpdateStatus().State == updateStateReady {
+		return a.GetUpdateSettings()
+	}
 	if !enabled {
 		a.setUpdateStatus(UpdateStatus{
 			State:          updateStateDisabled,
@@ -287,34 +297,20 @@ func (a *App) setUpdateStatus(status UpdateStatus) UpdateStatus {
 }
 
 func (a *App) startUpdateCheckIfEnabled() {
-	settings := a.GetUpdateSettings()
-	if !settings.AutoUpdateEnabled {
-		a.setUpdateStatus(UpdateStatus{
-			State:          updateStateDisabled,
-			CurrentVersion: a.version,
-			Message:        "Automatic update checks are disabled.",
-			CheckedAt:      time.Now().Format(time.RFC3339),
-		})
-		return
+	if a.version != "dev" {
+		go a.CheckForUpdates(false)
 	}
-	go a.CheckForUpdates(false)
-}
-
-func (a *App) checkForUpdatesOnStartup() {
-	settings := a.GetUpdateSettings()
-	if !settings.AutoUpdateEnabled {
-		a.setUpdateStatus(UpdateStatus{
-			State:          updateStateDisabled,
-			CurrentVersion: a.version,
-			Message:        "Automatic update checks are disabled.",
-			CheckedAt:      time.Now().Format(time.RFC3339),
-		})
-		return
-	}
-	_ = a.CheckForUpdates(false)
 }
 
 func (a *App) CheckForUpdates(manual bool) UpdateStatus {
+	if !a.updateOperation.TryLock() {
+		return a.GetUpdateStatus()
+	}
+	defer a.updateOperation.Unlock()
+	if s := a.GetUpdateStatus(); s.State == updateStateInstalling {
+		return s
+	}
+	a.macArchive = nil
 	if !manual && !a.GetUpdateSettings().AutoUpdateEnabled {
 		return a.setUpdateStatus(UpdateStatus{
 			State:          updateStateDisabled,
@@ -331,7 +327,7 @@ func (a *App) CheckForUpdates(manual bool) UpdateStatus {
 	})
 
 	if _, err := parseStableVersion(a.version); err != nil {
-		return a.failUpdate("", "", "Automatic updates require a release build.")
+		return a.failUpdate("", "", "请使用正式发布版检查更新。")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
@@ -352,15 +348,11 @@ func (a *App) CheckForUpdates(manual bool) UpdateStatus {
 			State:          updateStateUpToDate,
 			CurrentVersion: a.version,
 			LatestVersion:  latest,
-			Message:        "md-preview is up to date.",
+			Message:        "已是最新版本 " + a.version + "。",
 			ReleaseURL:     release.HTMLURL,
 			CheckedAt:      time.Now().Format(time.RFC3339),
 		})
 	}
-	if a.hasFailedUpdateVersion(latest) {
-		return a.failUpdate(latest, release.HTMLURL, "Skipping repeated automatic download for this version during this session.")
-	}
-
 	asset, ok := selectCompatibleReleaseAsset(release, a.osName, a.archName)
 	if !ok {
 		return a.failUpdate(latest, release.HTMLURL, "No compatible update asset is available for this system.")
@@ -378,13 +370,14 @@ func (a *App) CheckForUpdates(manual bool) UpdateStatus {
 		State:          updateStateDownloading,
 		CurrentVersion: a.version,
 		LatestVersion:  latest,
-		Message:        "Downloading update " + latest + "...",
+		Message:        "正在下载新版 " + latest + "…",
 		ReleaseURL:     release.HTMLURL,
 	})
 
-	staged, err := a.downloadAndStageAsset(ctx, latest, asset)
+	downloadCtx, stop := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer stop()
+	staged, err := a.downloadAndStageAsset(downloadCtx, latest, asset)
 	if err != nil {
-		a.markFailedUpdateVersion(latest)
 		return a.failUpdate(latest, release.HTMLURL, err.Error())
 	}
 
@@ -392,7 +385,7 @@ func (a *App) CheckForUpdates(manual bool) UpdateStatus {
 		State:          updateStateReady,
 		CurrentVersion: a.version,
 		LatestVersion:  latest,
-		Message:        "Update " + latest + " is ready. Restart to install.",
+		Message:        "新版 " + latest + " 已下载，请在「更新」中选择「重启并安装」。",
 		DownloadedPath: staged,
 		ReleaseURL:     release.HTMLURL,
 		CheckedAt:      time.Now().Format(time.RFC3339),
@@ -410,20 +403,8 @@ func (a *App) failUpdate(latest, releaseURL, message string) UpdateStatus {
 	})
 }
 
-func (a *App) hasFailedUpdateVersion(version string) bool {
-	a.updateMu.Lock()
-	defer a.updateMu.Unlock()
-	return a.failedUpdateVersions[version]
-}
-
-func (a *App) markFailedUpdateVersion(version string) {
-	a.updateMu.Lock()
-	defer a.updateMu.Unlock()
-	a.failedUpdateVersions[version] = true
-}
-
 func (a *App) downloadAndStageAsset(ctx context.Context, version string, asset releaseAsset) (string, error) {
-	if a.osName != "windows" {
+	if a.osName != "windows" && a.osName != "darwin" {
 		return "", errors.New("automatic installation is not supported on this platform yet")
 	}
 	if strings.TrimSpace(asset.BrowserDownloadURL) == "" {
@@ -443,6 +424,25 @@ func (a *App) downloadAndStageAsset(ctx context.Context, version string, asset r
 		return "", fmt.Errorf("update download returned %s", resp.Status)
 	}
 
+	if a.osName == "darwin" {
+		const maxArchive = 64 << 20
+		if asset.Digest == "" {
+			return "", errors.New("missing release checksum")
+		}
+		data, err := io.ReadAll(io.LimitReader(resp.Body, maxArchive+1))
+		if err != nil {
+			return "", err
+		}
+		if len(data) == 0 || len(data) > maxArchive || asset.Size > 0 && int64(len(data)) != asset.Size {
+			return "", errors.New("invalid macOS update size")
+		}
+		sum := sha256.Sum256(data)
+		if err := verifyAssetDigest(asset.Digest, sum[:]); err != nil {
+			return "", err
+		}
+		a.macArchive = data
+		return "", nil
+	}
 	dir := filepath.Join(a.updateStagingDir, "v"+normalizeVersion(version))
 	if err := os.RemoveAll(dir); err != nil {
 		return "", err
@@ -519,7 +519,26 @@ func extractWindowsExecutable(archivePath, targetDir string) (string, error) {
 }
 
 func (a *App) InstallStagedUpdate() UpdateStatus {
+	if !a.updateOperation.TryLock() {
+		return a.GetUpdateStatus()
+	}
+	defer a.updateOperation.Unlock()
 	status := a.GetUpdateStatus()
+	if status.State == updateStateInstalling {
+		return status
+	}
+	if status.State == updateStateReady && a.osName == "darwin" && len(a.macArchive) > 0 {
+		status.State = updateStateInstalling
+		status.Message = "正在安装更新…"
+		a.setUpdateStatus(status)
+		if err := a.installMacUpdate(status.LatestVersion); err != nil {
+			return a.failUpdate(status.LatestVersion, status.ReleaseURL, "安装失败："+err.Error())
+		}
+		if a.desktop != nil {
+			go a.desktop.Quit()
+		}
+		return status
+	}
 	if status.State != updateStateReady || status.DownloadedPath == "" {
 		return a.failUpdate(status.LatestVersion, status.ReleaseURL, "No staged update is ready to install.")
 	}

@@ -183,7 +183,7 @@ func TestAutoUpdateDisabledSkipsStartupButManualCheckStillRuns(t *testing.T) {
 	defer server.Close()
 	app.releaseAPIURL = server.URL
 
-	app.checkForUpdatesOnStartup()
+	app.CheckForUpdates(false)
 	if calls != 0 {
 		t.Fatalf("expected startup check to skip network when disabled, got %d calls", calls)
 	}
@@ -270,4 +270,27 @@ func testReleaseServer(t *testing.T, body string) string {
 	}))
 	t.Cleanup(server.Close)
 	return server.URL
+}
+
+func TestMacDownloadRequiresDigestAndAllowsManualRetry(t *testing.T) {
+	app := newTestUpdateApp(t, "0.1.8")
+	app.osName = "darwin"
+	payload := []byte("archive")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(payload)
+	}))
+	defer srv.Close()
+	release := func(digest string) string {
+		return testReleaseServer(t, fmt.Sprintf(`{"tag_name":"v0.2.0","assets":[{"name":"md-preview-v0.2.0-darwin-amd64.tar.gz","browser_download_url":%q,"digest":%q}]}`, srv.URL, digest))
+	}
+	for _, digest := range []string{"", "sha256:bad"} {
+		app.releaseAPIURL = release(digest)
+		if s := app.CheckForUpdates(true); s.State != updateStateFailed || !strings.Contains(s.Message, "checksum") {
+			t.Fatalf("expected checksum failure, got %+v", s)
+		}
+	}
+	app.releaseAPIURL = release(fmt.Sprintf("sha256:%x", sha256.Sum256(payload)))
+	if s := app.CheckForUpdates(true); s.State != updateStateReady || s.LatestVersion != "0.2.0" {
+		t.Fatalf("retry: %+v", s)
+	}
 }

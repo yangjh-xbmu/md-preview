@@ -38,6 +38,7 @@ try {
               window.commands.add(callback);
               return () => window.commands.delete(callback);
             }
+            if (name === "update-status-changed") window.updateStatus = data => callback({ data });
             if (name === "markdown-updated") window.updatePreview = data => callback({ data });
             return () => {};
           }, Off() {}
@@ -107,6 +108,21 @@ try {
   await command(page, '目录');
   assert.equal(await page.locator('.md-preview-toc').count(), 0);
   await command(page, '目录');
+  await page.evaluate(() => window.updateStatus({ state: 'downloading', message: '正在下载新版' }));
+  await page.getByText('正在下载新版').waitFor({timeout: 2000});
+  assert.equal(await page.evaluate(() => window.items['检查更新'].enabled), false);
+  await page.evaluate(() => window.updateStatus({ state: 'failed', message: '校验失败' }));
+  await page.getByText(/校验失败/).waitFor();
+  await page.evaluate(() => {
+    window.previewService.CheckForUpdates = async () => ({state: 'ready', message: '新版已下载'});
+    window.previewService.InstallStagedUpdate = async () => ({state: 'installing', message: '正在安装'});
+  });
+  await command(page, '检查更新');
+  await page.getByText('新版已下载').waitFor();
+  await command(page, '重启安装');
+  await page.getByText('正在安装').waitFor();
+  assert.equal(await page.evaluate(() => window.items['重启安装'].enabled), false);
+  await page.evaluate(() => window.updateStatus({ state: 'idle' }));
   const themes = ['Dark', 'Sepia', 'Light'];
   for (const name of themes) {
     await command(page, name);
