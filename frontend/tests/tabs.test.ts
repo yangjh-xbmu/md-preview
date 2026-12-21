@@ -1,3 +1,4 @@
+import { rememberClosed, takeClosed, type ClosedTab } from "../src/closedTabs";
 import {
 	activateTab,
 	closeTab,
@@ -128,5 +129,20 @@ assert(isEmptyConfigError("", "No Markdown file path configured. Run with md-pre
 assert(!isEmptyConfigError("/a.md", "No Markdown file path configured."), "real path is not empty config");
 const clamped = saveActiveScroll(single, -50);
 assert(getActiveTab(clamped)?.scrollY === 0, "negative scroll clamped to zero");
+
+const closedPath = (i: number) => `/docs/${i}.md`;
+let closed: readonly ClosedTab[] = [];
+for (let i = 0; i < 12; i++) {
+	closed = rememberClosed(Object.freeze(closed), { filePath: closedPath(i), scrollY: i });
+}
+assert(closed.length === 10 && closed[9].scrollY === 2, "keep only the ten most recent documents");
+const refreshed = rememberClosed(closed, { filePath: closedPath(5), scrollY: 155 });
+assert(refreshed.length === 10 && refreshed[0].scrollY === 155, "move duplicate to front with latest scroll");
+const newest = takeClosed(refreshed);
+assert(newest.entry?.filePath === closedPath(5) && newest.remaining[0].scrollY === 11, "pop in reverse close order");
+const selected = takeClosed(refreshed, closedPath(8));
+assert(selected.entry?.scrollY === 8 && selected.remaining.length === 9, "restore a specific document");
+assert(takeClosed(refreshed, "/missing.md").remaining.length === 10, "unknown path keeps existing history");
+assert(takeClosed([]).entry === null, "no closed tabs to reopen");
 
 console.log("tabs state: pass");

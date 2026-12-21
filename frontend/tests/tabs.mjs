@@ -1074,6 +1074,106 @@ export async function runTabsTests(browser, outDir) {
   assert.equal(await page.evaluate(() => window.items['关闭标签'].enabled), true);
   console.log('PASS review boundary');
 
+  // Wails delivers the native accelerator through menu-command.
+  {
+    const reopen = '重新打开关闭的标签页';
+    const enabled = () => page.evaluate(id => window.items[id]?.enabled, reopen);
+    await page.evaluate(() => localStorage.clear());
+    await page.goto('https://preview.invalid/');
+    await page.getByRole('heading', { name: 'Alpha 初始' }).waitFor();
+    assert.equal(await enabled(), false, 'reopen must start disabled');
+    await page.evaluate(path => window.tabTest.drop([path, '/docs/c/gamma.md']), betaPath);
+    await page.getByRole('heading', { name: 'Gamma' }).waitFor();
+    await page.getByRole('button', { name: '关闭 beta.md' }).click();
+    await page.getByRole('tab', { name: 'beta.md' }).waitFor({ state: 'detached' });
+    assert.equal(await enabled(), true, 'closing a background tab must enable reopen');
+    assert.equal(await page.evaluate(() => window.tabTest.getActiveBackendPath()), '/docs/c/gamma.md');
+    await command(page, '关闭标签');
+    await page.getByRole('heading', { name: 'Alpha 初始' }).waitFor();
+    assert.deepEqual(await sessionPaths(), [alphaPath]);
+    await command(page, reopen);
+    await page.getByRole('heading', { name: 'Gamma' }).waitFor();
+    assert.deepEqual(await sessionPaths(), [alphaPath, '/docs/c/gamma.md']);
+    await command(page, reopen);
+    await page.getByRole('heading', { name: 'Beta 初始' }).waitFor();
+    assert.deepEqual((await sessionPaths()).sort(), [alphaPath, betaPath, '/docs/c/gamma.md']);
+    assert.equal(await enabled(), false, 'reopen must disable when history is empty');
+
+    await command(page, '关闭标签');
+    await page.evaluate(path => window.tabTest.drop([path]), betaPath);
+    await page.getByRole('heading', { name: 'Beta 初始' }).waitFor();
+    await command(page, '关闭标签');
+    await command(page, reopen);
+    await page.getByRole('heading', { name: 'Beta 初始' }).waitFor();
+    assert.equal(await enabled(), false, 'closing the same path twice must leave one entry');
+    assert.equal((await sessionPaths()).filter(path => path === betaPath).length, 1);
+    console.log('PASS reopen background and active tabs in reverse order, menu state and deduplication');
+  }
+
+  {
+    const recent = () => page.evaluate(() => Object.entries(window.items)
+      .filter(([id, state]) => /^最近关闭\d+$/.test(id) && state.enabled && !state.hidden)
+      .sort(([a], [b]) => Number(a.slice(4)) - Number(b.slice(4)))
+      .map(([id, state]) => [id, state.label]));
+    await page.evaluate(() => localStorage.clear());
+    await page.goto('https://preview.invalid/');
+    await page.getByRole('heading', { name: 'Alpha 初始' }).waitFor();
+    assert.deepEqual(await recent(), []);
+    const names = Array.from({ length: 9 }, (_, i) => 'note-' + i + '.md');
+    await page.evaluate(names => {
+      const paths = names.map(name => '/docs/' + name);
+      paths.forEach((path, i) => window.tabTest.setDoc(path, '<h1>' + names[i] + '</h1>', 1));
+      window.tabTest.drop(paths);
+    }, names);
+    await page.getByRole('heading', { name: names.at(-1) }).waitFor();
+    for (const name of names) await command(page, '关闭标签');
+    await page.getByRole('heading', { name: 'Alpha 初始' }).waitFor();
+    await page.evaluate(path => window.tabTest.drop([path]), betaPath);
+    await page.getByRole('heading', { name: 'Beta 初始' }).waitFor();
+    await page.evaluate(() => window.scrollTo(0, 420));
+    await page.waitForFunction(() => window.scrollY === 420);
+    await command(page, '关闭标签');
+    await page.getByRole('heading', { name: 'Alpha 初始' }).waitFor();
+    await page.evaluate(() => window.tabTest.drop(['/docs/c/gamma.md']));
+    await page.getByRole('heading', { name: 'Gamma' }).waitFor();
+    await command(page, '关闭标签');
+    await page.getByRole('heading', { name: 'Alpha 初始' }).waitFor();
+    const expected = ['gamma.md', 'beta.md', ...names.slice(0, 8)];
+    assert.deepEqual(await recent(), expected.map((name, i) => ['最近关闭' + (i + 1), name]));
+    await command(page, '最近关闭2');
+    await page.getByRole('heading', { name: 'Beta 初始' }).waitFor();
+    await page.waitForFunction(() => window.scrollY === 420);
+    assert.equal(await page.evaluate(() => window.tabTest.getActiveBackendPath()), betaPath);
+    assert.deepEqual((await recent()).map(([, name]) => name), expected.filter(name => name !== 'beta.md'));
+    await page.evaluate(() => { window.failPaths = ['/docs/c/gamma.md']; });
+    await command(page, '最近关闭1');
+    await page.getByRole('alert').filter({ hasText: 'gamma.md' }).waitFor();
+    await page.getByRole('heading', { name: 'Beta 初始' }).waitFor();
+    assert.deepEqual(await sessionPaths(), [alphaPath, betaPath]);
+    assert.equal(await page.getByRole('tab', { selected: true }).getAttribute('title'), betaPath);
+    assert.equal(await page.evaluate(() => window.tabTest.getActiveBackendPath()), betaPath);
+    assert.equal(await page.evaluate(() => window.scrollY), 420);
+    assert.deepEqual((await recent()).map(([, name]) => name), names.slice(0, 8));
+    console.log('PASS recent ten closed tabs, direct selection, scroll and missing-file recovery');
+
+    await page.evaluate(() => window.tabTest.drop(['/docs/dir1/README.md', '/docs/dir2/README.md']));
+    await page.getByRole('heading', { name: '目录二 README' }).waitFor();
+    await command(page, '关闭标签');
+    await page.getByRole('heading', { name: '目录一 README' }).waitFor();
+    await command(page, '关闭标签');
+    await page.getByRole('heading', { name: 'Beta 初始' }).waitFor();
+    const [first, second] = await recent();
+    assert.match(first[1], /dir1/);
+    assert.match(second[1], /dir2/);
+    await command(page, '最近关闭2');
+    await page.getByRole('heading', { name: '目录二 README' }).waitFor();
+    assert.equal((await recent())[0][1], 'README.md');
+    await page.goto('https://preview.invalid/?empty');
+    await page.getByRole('heading', { name: '目录二 README' }).waitFor();
+    assert.deepEqual(await recent(), [], 'closed history must not survive a new app session');
+    console.log('PASS recent menu disambiguates filenames and clears on reload');
+  }
+
   assert.deepEqual(errors, []);
   console.log('ALL TAB TESTS PASS');
 }
