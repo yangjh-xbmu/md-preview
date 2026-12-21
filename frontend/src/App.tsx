@@ -49,6 +49,7 @@ import type * as main from "../bindings/github.com/yangjh-xbmu/md-preview/models
 import FrontmatterTable from "./FrontmatterTable";
 import { getTabCycleStep, isFullscreenShortcut, isQuitShortcut } from "./keyboard";
 import { renderMermaidBlocks, reinitForTheme } from "./mermaid";
+import { clearSession, loadSession, saveSession, type TabSession } from "./session";
 import {
 	activateTab,
 	closeTab,
@@ -210,8 +211,12 @@ function App() {
 	const [busy, setBusy] = useState(true);
 	const [switching, setSwitching] = useState(false);
 	const [theme, setTheme] = useState<ThemeName>(() => {
-		const saved = window.localStorage.getItem(themeStorageKey) as ThemeName | null;
-		return saved === "github-dark" || saved === "github-sepia" || saved === "github-light" ? saved : "github-light";
+		try {
+			const saved = window.localStorage.getItem(themeStorageKey) as ThemeName | null;
+			return saved === "github-dark" || saved === "github-sepia" || saved === "github-light" ? saved : "github-light";
+		} catch {
+			return "github-light";
+		}
 	});
 	const [toc, setToc] = useState<TocItem[]>([]);
 	const [tocVisible, setTocVisible] = useState(true);
@@ -238,6 +243,10 @@ function App() {
 	const tabMenuButtonRef = useRef<HTMLButtonElement | null>(null);
 	const pathInputRef = useRef<HTMLInputElement | null>(null);
 	const lastSequence = useRef(0);
+	const initialLoadPendingRef = useRef(true);
+	const restorePendingRef = useRef(false);
+	const documentReceivedRef = useRef(false);
+	const userFileActionRef = useRef(false);
 	const opQueue = useRef<Promise<void>>(Promise.resolve());
 	const switchingCountRef = useRef(0);
 	const loadedRef = useRef(false);
@@ -249,6 +258,18 @@ function App() {
 	const commitTabs = (next: TabsState) => {
 		tabsStateRef.current = next;
 		setTabsState(next);
+	};
+
+	const persistSession = (state: TabsState) => {
+		const active = getActiveTab(state);
+		if (!active) {
+			clearSession();
+			return;
+		}
+		saveSession(
+			state.tabs.map((tab) => tab.filePath),
+			active.filePath,
+		);
 	};
 
 	const isReviewLocked = () =>
@@ -288,23 +309,34 @@ function App() {
 	};
 
 	const applyPayload = (next: PreviewPayload) => {
-		if (!next || next.sequence <= lastSequence.current) return false;
+		if (!next) return false;
 		if (isEmptyConfigError(next.filePath, next.error)) {
+			if (initialLoadPendingRef.current || restorePendingRef.current) {
+				return false;
+			}
+			if (next.sequence <= lastSequence.current) return false;
 			lastSequence.current = next.sequence;
-			setBusy(false);
-			setSwitchError("");
-			setPayload({ ...next, error: undefined });
+			if (tabsStateRef.current.tabs.length === 0) {
+				setBusy(false);
+				if (!userFileActionRef.current) {
+					setSwitchError("");
+					setPayload({ ...next, error: undefined });
+				}
+			}
 			return false;
 		}
+		if (next.sequence <= lastSequence.current) return false;
 		let active = getActiveTab(tabsStateRef.current);
 		if (!active && next.filePath) {
 			const opened = openTab(tabsStateRef.current, next.filePath);
 			commitTabs(opened.state);
+			if (!next.error) persistSession(opened.state);
 			active = opened.tab;
 		}
 		if (active && next.filePath && next.filePath !== active.filePath) {
 			return false;
 		}
+		if (next.filePath) documentReceivedRef.current = true;
 		lastSequence.current = next.sequence;
 		setBusy(false);
 		setSwitchError("");
@@ -356,6 +388,7 @@ function App() {
 			next = await call();
 		} catch (error) {
 			const message = error instanceof Error ? error.message : "Failed to load Markdown file.";
+			userFileActionRef.current = true;
 			if (bufferMode === "all") inFlightSwitchRef.current--;
 			else inFlightDialogRef.current--;
 			flushBufferedEvents(prevPath);
@@ -377,11 +410,13 @@ function App() {
 		}
 		if (next.sequence === 0 || (next.error && next.filePath !== prevPath) || !next.filePath) {
 			const message = next.error || "Failed to load Markdown file.";
+			userFileActionRef.current = true;
 			flushBufferedEvents(prevPath);
 			if (!options.suppressError) setSwitchError(message);
 			return { ok: false, payload: next, error: message };
 		}
 		if (next.error && next.filePath === prevPath) {
+			userFileActionRef.current = true;
 			setSwitchError("");
 			if (next.sequence > lastSequence.current) {
 				lastSequence.current = next.sequence;
@@ -399,7 +434,8 @@ function App() {
 		if (sameFileRefresh) {
 			setActiveTabRevealSeq((seq) => seq + 1);
 		} else {
-			let updatedState = tabsStateRef.current;
+			const beforeState = tabsStateRef.current;
+			let updatedState = beforeState;
 			if (mode === "open") {
 				const result = openTab(updatedState, next.filePath, leavingScrollY);
 				updatedState = result.state;
@@ -427,12 +463,19 @@ function App() {
 				const nextActive = getActiveTab(updatedState);
 				targetScrollY = nextActive?.scrollY ?? 0;
 			}
+			const sessionChanged =
+				updatedState.activeId !== beforeState.activeId ||
+				updatedState.tabs.length !== beforeState.tabs.length ||
+				updatedState.tabs.some((tab, index) => tab.filePath !== beforeState.tabs[index]?.filePath);
 			commitTabs(updatedState);
+			if (sessionChanged) persistSession(updatedState);
 		}
 
 		if (!sameFileRefresh) {
 			scheduleScrollRestore(targetScrollY);
 		}
+		userFileActionRef.current = true;
+		documentReceivedRef.current = true;
 		if (next.sequence > lastSequence.current) {
 			lastSequence.current = next.sequence;
 			setBusy(false);
@@ -459,22 +502,194 @@ function App() {
 		const timeout = window.setTimeout(() => {
 			showLoadError("Backend did not respond. Use Open File or restart the app with a Markdown path.");
 		}, backendLoadTimeoutMs);
+		const restoreSession = async (session: TabSession, emptyPayload: PreviewPayload) => {
+			const activeIndex = session.paths.indexOf(session.activePath);
+			const probeOrder = session.paths
+				.map((_, index) => index)
+				.filter((index) => index !== activeIndex);
+			if (activeIndex !== -1) probeOrder.push(activeIndex);
+
+			inFlightSwitchRef.current++;
+			let inFlightActive = true;
+			const releaseInFlight = () => {
+				if (!inFlightActive) return;
+				inFlightActive = false;
+				inFlightSwitchRef.current--;
+			};
+
+			try {
+				const results = new Map<number, { rawPath: string; payload: PreviewPayload }>();
+				let lastBackendPath = "";
+				for (const index of probeOrder) {
+					if (!mounted || isReviewLocked()) return;
+					const rawPath = session.paths[index];
+					let res: PreviewPayload | null = null;
+					try {
+						res = await SetFile(rawPath);
+					} catch {
+						res = null;
+					}
+					if (!mounted || isReviewLocked()) return;
+					if (res && res.sequence > 0 && !res.error && res.filePath) {
+						lastBackendPath = res.filePath;
+						results.set(index, { rawPath, payload: res });
+					}
+				}
+
+				type RestoredTab = {
+					filePath: string;
+					payload: PreviewPayload;
+					matchesActive: boolean;
+				};
+				const byNormalized = new Map<string, RestoredTab>();
+				const orderedTabs: RestoredTab[] = [];
+				for (let index = 0; index < session.paths.length; index++) {
+					const entry = results.get(index);
+					if (!entry) continue;
+					const isActiveCandidate = entry.rawPath === session.activePath || entry.payload.filePath === session.activePath;
+					const existing = byNormalized.get(entry.payload.filePath);
+					if (existing) {
+						if (entry.payload.sequence >= existing.payload.sequence) {
+							existing.payload = entry.payload;
+						}
+						if (isActiveCandidate) existing.matchesActive = true;
+						continue;
+					}
+					const item: RestoredTab = {
+						filePath: entry.payload.filePath,
+						payload: entry.payload,
+						matchesActive: isActiveCandidate,
+					};
+					byNormalized.set(entry.payload.filePath, item);
+					orderedTabs.push(item);
+				}
+
+				if (orderedTabs.length === 0) {
+					clearSession();
+					bufferedEvents.current = [];
+					releaseInFlight();
+					setBusy(false);
+					setSwitchError("");
+					setPayload({ ...emptyPayload, error: undefined });
+					return;
+				}
+
+				let activeItem = orderedTabs.find((item) => item.matchesActive) || orderedTabs[0];
+				while (orderedTabs.length > 0 && lastBackendPath !== activeItem.filePath) {
+					let res: PreviewPayload | null = null;
+					try {
+						res = await SetFile(activeItem.filePath);
+					} catch {
+						res = null;
+					}
+					if (!mounted || isReviewLocked()) return;
+					if (res && res.sequence > 0 && !res.error && res.filePath) {
+						activeItem.payload = res;
+						lastBackendPath = res.filePath;
+						break;
+					}
+					const failedIndex = orderedTabs.findIndex((item) => item.filePath === activeItem.filePath);
+					if (failedIndex !== -1) orderedTabs.splice(failedIndex, 1);
+					if (orderedTabs.length === 0) break;
+					activeItem = orderedTabs.find((item) => item.filePath === lastBackendPath) || orderedTabs[0];
+				}
+
+				if (orderedTabs.length === 0) {
+					clearSession();
+					bufferedEvents.current = [];
+					releaseInFlight();
+					setBusy(false);
+					setSwitchError("");
+					setPayload({ ...emptyPayload, error: undefined });
+					return;
+				}
+
+				let nextState: TabsState = { ...initialTabsState, nextId: tabsStateRef.current.nextId };
+				let activeId: string | null = null;
+				for (const item of orderedTabs) {
+					const opened = openTab(nextState, item.filePath);
+					nextState = opened.state;
+					if (item.filePath === activeItem.filePath) activeId = opened.tab.id;
+				}
+				if (activeId) {
+					nextState = activateTab(nextState, activeId).state;
+				}
+
+				const restoredPaths = nextState.tabs.map((tab) => tab.filePath);
+				const samePaths =
+					restoredPaths.length === session.paths.length &&
+					restoredPaths.every((path, index) => path === session.paths[index]);
+				releaseInFlight();
+				commitTabs(nextState);
+				if (!samePaths || activeItem.filePath !== session.activePath) {
+					saveSession(restoredPaths, activeItem.filePath);
+				}
+
+				const activePayload = activeItem.payload;
+				documentReceivedRef.current = true;
+				if (activePayload.sequence > lastSequence.current) {
+					lastSequence.current = activePayload.sequence;
+					setBusy(false);
+					setSwitchError("");
+					applyRenderState(activePayload);
+				} else {
+					setBusy(false);
+					setSwitchError("");
+				}
+				flushBufferedEvents(activeItem.filePath);
+			} finally {
+				releaseInFlight();
+			}
+		};
+
 		const loadInitial = async () => {
 			try {
 				const next = await LoadMarkdown();
+				window.clearTimeout(timeout);
 				if (mounted) {
-					if (lastSequence.current > 0 || tabsStateRef.current.tabs.length > 0) return;
+					initialLoadPendingRef.current = false;
+					if (documentReceivedRef.current || tabsStateRef.current.tabs.length > 0) return;
 					if (isEmptyConfigError(next.filePath, next.error)) {
 						lastSequence.current = Math.max(lastSequence.current, next.sequence);
-						setBusy(false);
-						if (inFlightSwitchRef.current === 0 && inFlightDialogRef.current === 0) {
+						if (userFileActionRef.current || inFlightSwitchRef.current > 0 || inFlightDialogRef.current > 0) {
+							setBusy(false);
 							setPayload({ ...next, error: undefined });
+							return;
 						}
+						const session = loadSession();
+						if (!session) {
+							setBusy(false);
+							setPayload({ ...next, error: undefined });
+							return;
+						}
+						restorePendingRef.current = true;
+						await enqueueFileOp(async () => {
+							try {
+								if (
+									!mounted ||
+									isReviewLocked() ||
+									documentReceivedRef.current ||
+									userFileActionRef.current ||
+									tabsStateRef.current.tabs.length > 0 ||
+									inFlightSwitchRef.current > 0 ||
+									inFlightDialogRef.current > 0
+								) {
+									if (mounted && tabsStateRef.current.tabs.length === 0) setBusy(false);
+									return;
+								}
+								await restoreSession(session, next);
+							} finally {
+								restorePendingRef.current = false;
+							}
+						});
 						return;
 					}
-					if (inFlightSwitchRef.current > 0 || inFlightDialogRef.current > 0) return;
+					if (lastSequence.current > 0 || inFlightSwitchRef.current > 0 || inFlightDialogRef.current > 0) return;
 					if (next.filePath) {
-						commitTabs(openTab(tabsStateRef.current, next.filePath).state);
+						documentReceivedRef.current = true;
+						const opened = openTab(tabsStateRef.current, next.filePath);
+						commitTabs(opened.state);
+						if (!next.error) persistSession(opened.state);
 					}
 					try {
 						const saved = await GetUpdateResume();
@@ -486,7 +701,10 @@ function App() {
 					if (mounted) applyPayload(next);
 				}
 			} catch (error) {
-				showLoadError(error instanceof Error ? error.message : "Failed to load Markdown preview.");
+				if (mounted) {
+					initialLoadPendingRef.current = false;
+					showLoadError(error instanceof Error ? error.message : "Failed to load Markdown preview.");
+				}
 			} finally {
 				window.clearTimeout(timeout);
 			}
@@ -562,6 +780,7 @@ function App() {
 			}
 			const targets = paths.map((p) => (typeof p === "string" ? p.trim() : "")).filter(Boolean);
 			if (!targets.length) return;
+			userFileActionRef.current = true;
 			void enqueueFileOp(async () => {
 				if (isInteractionLocked()) return;
 				let openedCount = 0;
@@ -593,7 +812,11 @@ function App() {
 
 	useEffect(() => {
 		document.documentElement.setAttribute("data-theme", theme);
-		window.localStorage.setItem(themeStorageKey, theme);
+		try {
+			window.localStorage.setItem(themeStorageKey, theme);
+		} catch {
+			/* Ignore unavailable storage. */
+		}
 		void SetTheme(theme);
 	}, [theme]);
 
@@ -852,9 +1075,11 @@ function App() {
 	const loadFromPath = async (pathValue: string): Promise<boolean> => {
 		const trimmed = pathValue.trim();
 		if (!trimmed) {
+			userFileActionRef.current = true;
 			setSwitchError("Please enter a Markdown file path.");
 			return false;
 		}
+		userFileActionRef.current = true;
 		let succeeded = false;
 		await enqueueFileOp(async () => {
 			if (isInteractionLocked()) return;
@@ -943,12 +1168,14 @@ function App() {
 		if (closedIndex === -1) return;
 		const plan = closeTab(current, tabId);
 		if (plan.shouldCloseWindow) {
+			clearSession();
 			void Window.Close();
 			return;
 		}
 		const hadFocus = restoreFocus || !!document.activeElement?.closest(`[data-tab-id="${tabId}"]`);
 		if (current.activeId !== tabId) {
 			commitTabs(plan.state);
+			persistSession(plan.state);
 			if (hadFocus && plan.state.tabs.length > 0) {
 				const focusTarget = plan.state.tabs[Math.min(closedIndex, plan.state.tabs.length - 1)];
 				focusTabLater(focusTarget.id);

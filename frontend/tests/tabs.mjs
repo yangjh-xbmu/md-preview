@@ -167,6 +167,8 @@ export async function runTabsTests(browser, outDir) {
         });
       },
     };
+    if (location.hash === '#missing-beta') window.failPaths = ['/docs/b/beta.md'];
+    if (location.hash === '#missing-all') window.failPaths = Object.keys(docs);
     window.setFileCalls = [];
     window.exportCalls = 0;
     window.printCalls = 0;
@@ -343,6 +345,53 @@ export async function runTabsTests(browser, outDir) {
   await command(page, '打开');
   await page.getByRole('heading', { name: 'Beta 初始' }).waitFor();
   assert.equal(await page.getByRole('tab').count(), 2, 'opening B must keep A and add B');
+
+  // Recreate the entire app with a fresh backend and the same origin storage.
+  const sessionPaths = () => page.getByRole('tab').evaluateAll(tabs => tabs.map(tab => tab.title));
+  const alphaPath = '/docs/a/alpha.md';
+  const betaPath = '/docs/b/beta.md';
+  await page.evaluate(() => { window.pickerQueue = ['/docs/c/gamma.md']; });
+  await command(page, '打开');
+  await page.getByRole('heading', { name: 'Gamma' }).waitFor();
+  await clickActiveCloseByCoordinates();
+  await page.getByRole('heading', { name: 'Beta 初始' }).waitFor();
+  await page.getByRole('tab').first().click();
+  await page.getByRole('heading', { name: 'Alpha 初始' }).waitFor();
+  await page.reload();
+  await page.getByRole('heading', { name: 'Alpha 初始' }).waitFor();
+  assert.deepEqual(await sessionPaths(), [alphaPath, betaPath]);
+  assert.equal(await page.getByRole('tab', { selected: true }).getAttribute('title'), alphaPath);
+  assert.ok(!(await page.evaluate(() => JSON.stringify(localStorage))).includes('Alpha 初始'));
+  await page.getByRole('tab').last().click();
+  await page.getByRole('heading', { name: 'Beta 初始' }).waitFor();
+  await page.goto('https://preview.invalid/?empty#missing-beta');
+  await page.reload();
+  await page.getByRole('heading', { name: 'Alpha 初始' }).waitFor();
+  assert.deepEqual(await sessionPaths(), [alphaPath]);
+  assert.equal(await page.getByRole('alert').count(), 0);
+  await page.goto('https://preview.invalid/?empty#missing-all');
+  await page.reload();
+  await page.getByRole('button', { name: '打开文件' }).waitFor();
+  assert.equal(await page.getByRole('tab').count(), 0);
+  assert.equal(await page.getByRole('alert').count(), 0);
+  await page.evaluate(() => { window.failPaths = []; window.pickerQueue = ['/docs/b/beta.md']; });
+  await page.getByRole('button', { name: '打开文件' }).click();
+  await page.getByRole('heading', { name: 'Beta 初始' }).waitFor();
+  await page.goto('https://preview.invalid/');
+  await page.getByRole('heading', { name: 'Alpha 初始' }).waitFor();
+  assert.deepEqual(await sessionPaths(), [alphaPath], 'explicit launch takes precedence');
+  await clickActiveCloseByCoordinates();
+  await page.waitForFunction(() => window.closeCount === 1);
+  await page.goto('https://preview.invalid/?empty');
+  await page.getByRole('button', { name: '打开文件' }).waitFor();
+  assert.equal(await page.getByRole('tab').count(), 0, 'last closed tab must stay closed');
+  console.log('PASS session restart, order, active tab, missing files, explicit launch, close last');
+
+  await page.goto('https://preview.invalid/');
+  await page.getByRole('heading', { name: 'Alpha 初始' }).waitFor();
+  await page.evaluate(() => { window.pickerQueue = ['/docs/b/beta.md']; });
+  await command(page, '打开');
+  await page.getByRole('heading', { name: 'Beta 初始' }).waitFor();
 
   // Inline path input toggle: invalid keeps draft, Escape closes, valid opens/activates
   await page.getByRole('button', { name: '输入路径打开' }).click();
@@ -960,6 +1009,31 @@ export async function runTabsTests(browser, outDir) {
   assert.equal(await page.getByRole('tab').count(), 1);
   assert.equal(await page.getByRole('alert').count(), 0);
   console.log('PASS startup races');
+
+  // A delayed empty startup must neither suppress restoration on an idle
+  // watcher event nor supersede a newer user request that failed.
+  await page.goto('https://preview.invalid/?race-empty');
+  await page.waitForFunction(() => typeof window.releaseInitialLoad === 'function');
+  await page.evaluate(() => {
+    window.emitEvent('markdown-updated', {
+      sequence: 1, filePath: '', error: 'No Markdown file path configured. Run with md-preview <file.md>.',
+    });
+    window.releaseInitialLoad();
+  });
+  await page.getByRole('heading', { name: 'Beta 初始' }).waitFor();
+  assert.equal(await page.getByRole('tab').count(), 1);
+  console.log('PASS empty watcher before startup');
+
+  await page.reload();
+  await page.waitForFunction(() => typeof window.releaseInitialLoad === 'function');
+  await page.evaluate(() => window.tabTest.drop(['/missing.md']));
+  await page.getByRole('alert').filter({ hasText: 'file does not exist' }).waitFor();
+  await page.evaluate(() => window.releaseInitialLoad());
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await page.getByRole('alert').count(), 1);
+  assert.equal(await page.getByRole('tab').count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.setFileCalls), ['/missing.md']);
+  console.log('PASS failed drop takes precedence over saved tabs');
 
   // --- Review boundary: tab switch/open/close blocked while reviewing, and review locked while open dialog active ---
   await page.goto('https://preview.invalid/?review');
