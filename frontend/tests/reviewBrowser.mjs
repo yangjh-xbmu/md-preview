@@ -20,7 +20,7 @@ export async function reviewBrowser(page, evidence) {
       window.updatePreview(
         (window.current = {
           sequence,
-          filePath: '/lecture.md',
+          filePath: '/README.md',
           html: '<p>讲义</p>',
           review: { epoch: 'doc', revision: 'r1', pending: true, updated },
         }),
@@ -174,7 +174,7 @@ export async function reviewBrowser(page, evidence) {
     }
     window.previewService.ReviewSources = async () => sample;
     window.updatePreview({
-      sequence: 200, filePath: '/list.md', version: 'list',
+      sequence: 200, filePath: '/README.md', version: 'list',
       html: sample.shownBlocks.map(b => b.html).join(''),
       review: { epoch: 'list', pending: true },
     });
@@ -201,7 +201,7 @@ export async function reviewBrowser(page, evidence) {
     window.previewService.ReviewSources = async () => pair;
     window.previewService.BeginReview = async () => pair;
     window.updatePreview({
-      sequence: 201, filePath: '/sample.md', version: 'adjacent',
+      sequence: 201, filePath: '/README.md', version: 'adjacent',
       html: pair.shownBlocks.map(b => b.html).join(''),
       review: { epoch: 'adjacent', pending: true },
     });

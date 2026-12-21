@@ -43,7 +43,7 @@ try {
             return () => {};
           }, Off() {}
         };
-        export const Window = { SetTitle: async title => {window.nativeTitle=title} };
+        export const Window = { SetTitle: async title => {window.nativeTitle=title}, Close: async () => {window.closed=(window.closed||0)+1} };
         export const Application = {}, Browser = {}, Clipboard = {};
       `,
     });
@@ -235,8 +235,10 @@ try {
   await page.evaluate(() => window.finishLoad());
   await heading('Wiki 演示');
   await localReview(page, evidence, process.argv[3]);
+  const { runTabsTests } = await import("./tabs.mjs");
+  await runTabsTests(browser, evidence);
   assert.deepEqual(errors, []);
-  console.log('PASS: three themes, Escape, Wiki navigation, failed back and retry, out-of-order updates, read recovery, baseline error and late initial load');
+  console.log('PASS: three themes, Escape, Wiki navigation, failed back and retry, out-of-order updates, read recovery, baseline error, late initial load and document tabs');
 } finally {
   await browser.close();
 }

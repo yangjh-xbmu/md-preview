@@ -17,7 +17,8 @@
 - `frontend/src/App.tsx`: GitHub 风格 Markdown 展示界面，订阅 `markdown-updated`，将 HTTP、HTTPS 和邮件链接交给系统默认应用。`contentHtml` 与 `theme` 联合 effect 调用 `renderMermaidBlocks`，先于 Prism 把 `pre > code.language-mermaid` 替换为 `<div class="md-mermaid">` 并渲染 SVG。
 - `frontend/src/mermaid.ts`: Mermaid 渲染助手。封装 `mermaid.initialize`、`mermaid.render`、主题映射（light/sepia → default，dark → dark）和按块错误处理。源码保存在 `data-mermaid-source` 属性，主题切换时据此重渲染。
 - `frontend/src/mermaid-shim.d.ts`: Mermaid 11 自带类型依赖 TS 5+ 语法，项目通过 `tsconfig.json` 的 `paths` 指向本地 shim，跳过 `node_modules/mermaid` 类型加载，避免拉入 `@types/d3-dispatch` 的语法错误。
-- `frontend/src/keyboard.ts`: 纯快捷键判断。`F11` 与 macOS `Option+F11` 切换原生全屏，精确 `Ctrl+Q` 调用 Wails `Quit` 退出应用；谓词测试位于 `frontend/tests/keyboard.test.ts`。
+- `frontend/src/keyboard.ts`: 纯快捷键判断。`F11` 与 macOS `Option+F11` 切换原生全屏，精确 `Ctrl+Q` 调用 Wails `Quit` 退出应用，`Ctrl+Tab` / `Ctrl+Shift+Tab` 循环切换标签；谓词测试位于 `frontend/tests/keyboard.test.ts`。
+- `frontend/src/tabs.ts`: 同窗多标签纯状态模型。保存每页稳定身份、当前绝对路径、独立 Wiki 历史与滚动位置，处理路径去重、同名父目录消歧、关闭邻页优先级与空启动状态判断；单元测试位于 `frontend/tests/tabs.test.ts`，无头回归位于 `frontend/tests/tabs.mjs`。
 - `frontend/src/style.css`: Tailwind 入口。
 - `frontend/src/App.css`: 渲染内容细节样式。清除 Prism 运算符、实体、URL 和 CSS 字符串的默认半透明白底，使其背景与代码块主题一致。
 - `frontend/bindings` 保存 Wails 3 生成的类型与服务调用。Go 提供内嵌的 `/wails/runtime.js`，npm 的同版本运行库只用于类型检查。修改服务后先构建前端以满足嵌入要求，重新生成绑定并提交。
@@ -30,7 +31,7 @@
 | --- | --- | --- | --- |
 | CLI、Markdown、安全过滤、图片 | `main.go`、`app.go`、`local_assets.go` | L0 执行 Go 测试和 vet，覆盖参数、BOM、脚注、路径与图片白名单 | 切换文档后旧图片 ID 必须失效 |
 | 审阅差异 | `review_diff.go`、`frontend/src/reviewDiff.ts` | L0 核对 Goldmark 正文标题、源码行号、连续变化组和五次保存，查看 `review-diff.log` | 两种布局共用同一份变化列表。行级超时显式报错，词级编辑距离超过 512 时保留整组原文。|
-| 原生菜单 | `menu.go`、`frontend/src/nativeMenu.ts` | Go 建立原生条目并发送 menu-command。React 按 app、review 两组发送带序号的 menu-state，Go 在主线程忽略过期状态。 | Go 持有基线和快照，React 持有视图、目录、主题与当前变化。无头模拟无法验证平台快捷键投递。 |
+| 原生菜单 | `menu.go`、`frontend/src/nativeMenu.ts` | Go 建立原生条目并发送 menu-command。React 按 app、review 两组发送带序号的 menu-state，Go 在主线程忽略过期状态。含「关闭标签」「上一个标签」「下一个标签」，保留「目录」`CmdOrCtrl+T`。 | Go 持有基线和快照，React 持有视图、目录、主题、标签队列与当前变化。无头模拟无法验证平台快捷键投递。 |
 | 008 原生审阅 | `scripts/verify/review*.go`、`focus.swift` | 专用 macOS 桌面运行 `-require-desktop`，回放 `-replay DIR`。核对 `review/` 的窗口树、截图、操作、磁盘记录和前台切换 | 旧证据缺审阅记录时无法通过完整回放。模拟样本只验证检查逻辑，不能证明原生控件角色和键盘投递 |
 | 008 日常审阅 | `frontend/tests/localReview.mjs`、`review_bridge_test.go` | 复用原生验收的 29 步，每步核对临时讲义和磁盘基线。Node 原子替换文件后等待 Go 每秒轮询，测试桥将匹配的事件交给 React。每次保存到目标界面可见须在 3 秒内，耗时见 `headless.log` 的 `Watch to UI`，关键状态见 `review-*.png` 和 `review-*.yaml` | 重开时重建 App 并重新加载页面。未覆盖原生事件传输、进程退出、原生 WebView 和读屏播报 |
 | 审阅排版 | `frontend/tests/reviewBrowser.mjs` | 用 Go 生成的 `review-pair.json` 检查表格、代码、公式、图表和源码，检查外部请求 | 复杂排版样本使用模拟桥接 |
@@ -39,7 +40,7 @@
 | 主题选择 | `menu.go`、`nativeMenu.ts` | L1 依次切换三个主题并回到初始主题，每次读取系统菜单核对唯一选中项。查看 `theme-*.json` 和同名截图 | macOS 用进程菜单的 AXMenuItemMarkChar 判定单选状态。键盘焦点和读屏播报需单独检查 |
 | 自动更新 | `update.go`、`update_cache.go`、`update_darwin.go`、`UpdateDialog.tsx` | L0 检查签名、缓存、进程锁和回滚。无头验证静默提示、用户选择、阅读和审阅恢复 | 未覆盖真实窗口退出及 Windows 在用文件替换 |
 | 桌面加载与 Wiki 跳转 | `Wiki-Demo.md` 的 README 链接 | L1 新打包 macOS 应用，CUA 读取菜单、中文标题和链接，按角色与名称点击，等同一窗口显示 README 标题与正文 | 首次无障碍树可能只有外壳；点击回执可能为 `unverifiable`，必须回读 |
-| 无窗口 UI | `frontend/tests/headless.mjs` | 加载正式构建、模拟 Wails 接口，模拟原生菜单命令、核对三主题、Wiki 点击和返回。查看 ui-*.yaml 和 ui-*.png | 主题和 Wiki 使用模拟接口。不会连接用户浏览器或启动 Wails |
+| 无窗口 UI | `frontend/tests/headless.mjs`、`frontend/tests/tabs.mjs` | 加载正式构建、模拟 Wails 接口，模拟原生菜单命令、核对三主题、Wiki 点击和返回、多标签打开/批量拖入/去重/历史与滚动隔离/sticky 标签栏与不遮挡/切页在途门禁与失败取消恢复/启动竞态/连续快捷键与关闭焦点/坏邻页跳过/审阅边界/窄窗与打印隐藏。查看 ui-*.yaml 和 ui-*.png | 主题、Wiki 和多标签使用模拟接口。不会连接用户浏览器或启动 Wails |
 | 原生证据 | `scripts/verify` | L2 校验三种主题唯一选中项、Wiki 跳转、无障碍点击路径、进程窗口、PNG 解码及尺寸。用 `go test ./scripts/verify` 回放正反例 | 视觉质量需查看图片。Windows 尚未接入原生验收 |
 
 基础检查用 `-offline`。已有原生证据用 `-replay DIR`，该入口不构建、不启动 GUI，只核对保存的记录。两者和默认无窗口检查均不能证明当前版本的原生桌面行为。

@@ -1,7 +1,7 @@
 // INPUT: Wails runtime bindings, rendered Markdown payloads, preview interactions, and theme state.
 // OUTPUT: Desktop Markdown preview UI with safe external-link routing and document navigation.
 // POS: Main React application shell for the md-preview Wails frontend.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Application, Browser, Clipboard, Events, Window } from "/wails/runtime.js";
 import {
 	CheckForUpdates,
@@ -47,8 +47,21 @@ import Review from "./Review";
 import UpdateDialog, { type Resume } from "./UpdateDialog";
 import type * as main from "../bindings/github.com/yangjh-xbmu/md-preview/models";
 import FrontmatterTable from "./FrontmatterTable";
-import { isFullscreenShortcut, isQuitShortcut } from "./keyboard";
+import { getTabCycleStep, isFullscreenShortcut, isQuitShortcut } from "./keyboard";
 import { renderMermaidBlocks, reinitForTheme } from "./mermaid";
+import {
+	activateTab,
+	closeTab,
+	cycleTabId,
+	fileBaseName,
+	getActiveTab,
+	initialTabsState,
+	isEmptyConfigError,
+	navigateActiveTab,
+	openTab,
+	tabDisplayLabels,
+	type TabsState,
+} from "./tabs";
 
 type PreviewPayload = {
 	filePath: string;
@@ -176,6 +189,7 @@ function App() {
 	const [contentHtml, setContentHtml] = useState(fallbackMarkup);
 	const [frontmatterData, setFrontmatterData] = useState<Record<string, unknown> | null>(null);
 	const [busy, setBusy] = useState(true);
+	const [switching, setSwitching] = useState(false);
 	const [theme, setTheme] = useState<ThemeName>(() => {
 		const saved = window.localStorage.getItem(themeStorageKey) as ThemeName | null;
 		return saved === "github-dark" || saved === "github-sepia" || saved === "github-light" ? saved : "github-light";
@@ -183,6 +197,10 @@ function App() {
 	const [toc, setToc] = useState<TocItem[]>([]);
 	const [tocVisible, setTocVisible] = useState(true);
 	const [actionMessage, setActionMessage] = useState("");
+	const [switchError, setSwitchError] = useState("");
+	const [tabsState, setTabsState] = useState<TabsState>(initialTabsState);
+	const [pathInputOpen, setPathInputOpen] = useState(false);
+	const [pathDraft, setPathDraft] = useState("");
 	const [settings, setSettings] = useState({autoUpdateEnabled: true, installOnExit: true});
 	const [showUpdate, setShowUpdate] = useState(false);
 	const [resume, setResume] = useState<Resume>();
@@ -190,42 +208,219 @@ function App() {
 	const restored = useRef(false);
 	const [updateStatus, setUpdateStatus] = useState<UpdateStatus>(initialUpdateStatus);
 	const [reviewMode, setReviewMode] = useState("阅读");
-	const navHistory = useRef<string[]>([]);
-	const navIndex = useRef(-1);
+	const tabsStateRef = useRef<TabsState>(initialTabsState);
+	const readingRef = useRef(true);
+	const rootRef = useRef<HTMLDivElement | null>(null);
+	const tabBarShellRef = useRef<HTMLDivElement | null>(null);
 	const previewRef = useRef<HTMLDivElement | null>(null);
+	const tabListRef = useRef<HTMLDivElement | null>(null);
+	const pathInputRef = useRef<HTMLInputElement | null>(null);
 	const lastSequence = useRef(0);
-	const pendingHistory = useRef<{ path: string; index: number } | null>(null);
-	const applyPayload = (next: PreviewPayload) => {
-		if (next.sequence <= lastSequence.current) return false;
-		lastSequence.current = next.sequence;
-		setBusy(false);
-		setPayload(next);
-		// Only the active file can publish a sequenced event, even a read error.
-		// A failed SetFile has sequence zero and is rejected above.
-		const pending = pendingHistory.current;
-		if (pending && pending.path === next.filePath && navHistory.current[pending.index] === pending.path) {
-			navIndex.current = pending.index;
-			pendingHistory.current = null;
-			setActionMessage("");
-		}
-		if (next.error) return false;
+	const opQueue = useRef<Promise<void>>(Promise.resolve());
+	const switchingCountRef = useRef(0);
+	const loadedRef = useRef(false);
+	const inFlightSwitchRef = useRef(0);
+	const inFlightDialogRef = useRef(0);
+	const bufferedEvents = useRef<PreviewPayload[]>([]);
+	const pendingScrollRestore = useRef<number | null>(null);
 
+	const commitTabs = (next: TabsState) => {
+		tabsStateRef.current = next;
+		setTabsState(next);
+	};
+
+	const isReviewLocked = () =>
+		!readingRef.current || !!document.querySelector(".review-shell[data-reviewing=true]");
+
+	const isInteractionLocked = () =>
+		isReviewLocked() || !!document.querySelector("dialog[open]");
+
+	const enqueueFileOp = (fn: () => Promise<void>) => {
+		switchingCountRef.current++;
+		if (switchingCountRef.current === 1) setSwitching(true);
+		const execute = async () => {
+			try {
+				await fn();
+			} finally {
+				switchingCountRef.current--;
+				if (switchingCountRef.current === 0) setSwitching(false);
+			}
+		};
+		const run = opQueue.current.then(execute, execute);
+		opQueue.current = run;
+		return run;
+	};
+
+	const applyRenderState = (next: PreviewPayload) => {
+		setPayload(next);
+		if (next.error) return false;
 		const normalized = extractTocAndNormalizeHtml(next.html || "");
 		setContentHtml(normalized.html);
 		setToc(normalized.toc);
-		setFrontmatterData(typeof next.frontmatter === "object" && next.frontmatter !== null ? next.frontmatter as Record<string, unknown> : null);
-
-		if (next.filePath) {
-			const hist = navHistory.current;
-			const idx = navIndex.current;
-			if (idx >= 0 && idx < hist.length && hist[idx] === next.filePath) {
-				return true;
-			}
-			hist.splice(idx + 1);
-			hist.push(next.filePath);
-			navIndex.current = hist.length - 1;
-		}
+		setFrontmatterData(
+			typeof next.frontmatter === "object" && next.frontmatter !== null
+				? (next.frontmatter as Record<string, unknown>)
+				: null,
+		);
 		return true;
+	};
+
+	const applyPayload = (next: PreviewPayload) => {
+		if (!next || next.sequence <= lastSequence.current) return false;
+		if (isEmptyConfigError(next.filePath, next.error)) {
+			lastSequence.current = next.sequence;
+			setBusy(false);
+			setSwitchError("");
+			setPayload({ ...next, error: undefined });
+			return false;
+		}
+		let active = getActiveTab(tabsStateRef.current);
+		if (!active && next.filePath) {
+			const opened = openTab(tabsStateRef.current, next.filePath);
+			commitTabs(opened.state);
+			active = opened.tab;
+		}
+		if (active && next.filePath && next.filePath !== active.filePath) {
+			return false;
+		}
+		lastSequence.current = next.sequence;
+		setBusy(false);
+		setSwitchError("");
+		return applyRenderState(next);
+	};
+
+	const flushBufferedEvents = (confirmedPath: string) => {
+		if (!bufferedEvents.current.length) return;
+		const pending = bufferedEvents.current;
+		bufferedEvents.current = [];
+		for (const ev of pending) {
+			if (!ev || !confirmedPath || ev.filePath !== confirmedPath) continue;
+			applyPayload(ev);
+		}
+	};
+
+	const scheduleScrollRestore = (targetScrollY: number | null) => {
+		if (targetScrollY === null) return;
+		pendingScrollRestore.current = targetScrollY;
+	};
+
+	const currentLeavingScrollY = () =>
+		pendingScrollRestore.current === null ? window.scrollY : undefined;
+
+	const runSwitch = async (
+		mode: "open" | "activate" | "close-activate" | "wiki" | "history",
+		call: () => Promise<PreviewPayload>,
+		options: {
+			buffer?: "all" | "other";
+			targetTabId?: string;
+			closingTabId?: string;
+			targetHistoryIndex?: number;
+			silentCancel?: boolean;
+			silentSameFile?: boolean;
+			suppressError?: boolean;
+		} = {},
+	): Promise<{ ok: boolean; payload: PreviewPayload | null; created?: boolean; error?: string }> => {
+		const bufferMode = options.buffer ?? "all";
+		const prevState = tabsStateRef.current;
+		const prevActive = getActiveTab(prevState);
+		const prevPath = prevActive?.filePath ?? "";
+		const leavingScrollY = currentLeavingScrollY();
+
+		if (bufferMode === "all") inFlightSwitchRef.current++;
+		else inFlightDialogRef.current++;
+
+		let next: PreviewPayload;
+		try {
+			next = await call();
+		} catch (error) {
+			const message = error instanceof Error ? error.message : "Failed to load Markdown file.";
+			if (bufferMode === "all") inFlightSwitchRef.current--;
+			else inFlightDialogRef.current--;
+			flushBufferedEvents(prevPath);
+			if (!options.suppressError) setSwitchError(message);
+			return { ok: false, payload: null, error: message };
+		}
+
+		if (bufferMode === "all") inFlightSwitchRef.current--;
+		else inFlightDialogRef.current--;
+
+		if (isReviewLocked()) {
+			flushBufferedEvents(prevPath);
+			return { ok: false, payload: next ?? null };
+		}
+
+		if (!next || (next.sequence === 0 && !next.error && !next.filePath)) {
+			flushBufferedEvents(prevPath);
+			return { ok: false, payload: next ?? null };
+		}
+		if (next.sequence === 0 || (next.error && next.filePath !== prevPath) || !next.filePath) {
+			const message = next.error || "Failed to load Markdown file.";
+			flushBufferedEvents(prevPath);
+			if (!options.suppressError) setSwitchError(message);
+			return { ok: false, payload: next, error: message };
+		}
+		if (next.error && next.filePath === prevPath) {
+			setSwitchError("");
+			if (next.sequence > lastSequence.current) {
+				lastSequence.current = next.sequence;
+				setBusy(false);
+				setPayload(next);
+			}
+			flushBufferedEvents(prevPath);
+			return { ok: false, payload: next, error: next.error };
+		}
+
+		let created = false;
+		let targetScrollY: number | null = null;
+		const sameFileRefresh = next.filePath === prevPath && mode === "open";
+
+		if (!sameFileRefresh) {
+			let updatedState = tabsStateRef.current;
+			if (mode === "open") {
+				const result = openTab(updatedState, next.filePath, leavingScrollY);
+				updatedState = result.state;
+				created = result.created;
+				targetScrollY = created ? 0 : result.tab.scrollY;
+			} else if (mode === "activate" && options.targetTabId) {
+				const result = activateTab(updatedState, options.targetTabId, leavingScrollY);
+				updatedState = result.state;
+				targetScrollY = result.tab?.scrollY ?? 0;
+			} else if (mode === "close-activate" && options.closingTabId) {
+				const result = closeTab(updatedState, options.closingTabId);
+				updatedState = result.state;
+				if (options.targetTabId && updatedState.tabs.some((tab) => tab.id === options.targetTabId)) {
+					const activated = activateTab(updatedState, options.targetTabId);
+					updatedState = activated.state;
+					targetScrollY = activated.tab?.scrollY ?? 0;
+				} else {
+					targetScrollY = result.nextActiveTab?.scrollY ?? 0;
+				}
+			} else if (mode === "wiki") {
+				updatedState = navigateActiveTab(updatedState, next.filePath, undefined, leavingScrollY);
+				targetScrollY = getActiveTab(updatedState)?.scrollY ?? 0;
+			} else if (mode === "history") {
+				updatedState = navigateActiveTab(updatedState, next.filePath, options.targetHistoryIndex, leavingScrollY);
+				const nextActive = getActiveTab(updatedState);
+				targetScrollY = nextActive?.scrollY ?? 0;
+			}
+			commitTabs(updatedState);
+		}
+
+		if (!sameFileRefresh) {
+			scheduleScrollRestore(targetScrollY);
+		}
+		if (next.sequence > lastSequence.current) {
+			lastSequence.current = next.sequence;
+			setBusy(false);
+			setSwitchError("");
+			applyRenderState(next);
+		} else {
+			setBusy(false);
+			setSwitchError("");
+		}
+
+		flushBufferedEvents(next.filePath);
+		return { ok: true, payload: next, created };
 	};
 
 	useEffect(() => {
@@ -244,6 +439,19 @@ function App() {
 			try {
 				const next = await LoadMarkdown();
 				if (mounted) {
+					if (lastSequence.current > 0 || tabsStateRef.current.tabs.length > 0) return;
+					if (isEmptyConfigError(next.filePath, next.error)) {
+						lastSequence.current = Math.max(lastSequence.current, next.sequence);
+						setBusy(false);
+						if (inFlightSwitchRef.current === 0 && inFlightDialogRef.current === 0) {
+							setPayload({ ...next, error: undefined });
+						}
+						return;
+					}
+					if (inFlightSwitchRef.current > 0 || inFlightDialogRef.current > 0) return;
+					if (next.filePath) {
+						commitTabs(openTab(tabsStateRef.current, next.filePath).state);
+					}
 					try {
 						const saved = await GetUpdateResume();
 						if (mounted && saved) {
@@ -261,9 +469,17 @@ function App() {
 		};
 
 		const handleUpdate = (next: PreviewPayload) => {
-			if (mounted) {
-				applyPayload(next);
+			if (!mounted) return;
+			if (inFlightSwitchRef.current > 0) {
+				bufferedEvents.current.push(next);
+				return;
 			}
+			const active = getActiveTab(tabsStateRef.current);
+			if (inFlightDialogRef.current > 0 && (!active || next.filePath !== active.filePath)) {
+				bufferedEvents.current.push(next);
+				return;
+			}
+			applyPayload(next);
 		};
 		const handleThemeChange = (nextTheme: ThemeName) => {
 			if (mounted) {
@@ -317,11 +533,35 @@ function App() {
 
 	useEffect(() => {
 		const onDrop = (paths: string[]) => {
-			const first = paths && paths[0] ? paths[0].trim() : "";
-			if (!first || document.querySelector(".review-shell[data-reviewing=true], dialog[open]")) {
+			if (!Array.isArray(paths) || isInteractionLocked()) {
 				return;
 			}
-			void loadFromPath(first);
+			const targets = paths.map((p) => (typeof p === "string" ? p.trim() : "")).filter(Boolean);
+			if (!targets.length) return;
+			void enqueueFileOp(async () => {
+				if (isInteractionLocked()) return;
+				let openedCount = 0;
+				let lastOpenedName = "";
+				const failures: string[] = [];
+				for (const target of targets) {
+					const result = await runSwitch("open", () => SetFile(target), { suppressError: true });
+					if (result.ok && result.payload) {
+						openedCount++;
+						lastOpenedName = fileBaseName(result.payload.filePath);
+					} else {
+						failures.push(result.error || target);
+					}
+				}
+				if (openedCount > 0 && failures.length > 0) {
+					setSwitchError("");
+					setActionMessage(`已打开 ${openedCount} 份文档，当前：${lastOpenedName}；跳过 ${failures.length} 个无效文件`);
+				} else if (openedCount > 0) {
+					setSwitchError("");
+					setActionMessage(openedCount > 1 ? `已打开 ${openedCount} 份文档，当前：${lastOpenedName}` : "File loaded.");
+				} else if (failures.length > 0) {
+					setSwitchError(failures[failures.length - 1]);
+				}
+			});
 		};
 
 		return Events.On("files-dropped", event => onDrop(event.data));
@@ -357,12 +597,14 @@ function App() {
 	useEffect(() => {
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (document.querySelector("dialog[open]")) return;
+			const tabCycleStep = getTabCycleStep(event);
 			if (document.querySelector(".review-shell[data-reviewing=true]")) {
 				if (event.ctrlKey && navigator.platform.startsWith("Mac") && event.key.toLowerCase() === "t") {
 					event.preventDefault();
 					dispatch("目录");
 				}
-				if ((event.ctrlKey || event.metaKey) && ["p", "s", "o"].includes(event.key.toLowerCase())) event.preventDefault();
+				if (tabCycleStep !== null) event.preventDefault();
+				if ((event.ctrlKey || event.metaKey) && ["p", "s", "o", "w"].includes(event.key.toLowerCase())) event.preventDefault();
 				return;
 			}
 			if (isFullscreenShortcut(event)) {
@@ -370,12 +612,17 @@ function App() {
 				void toggleFullscreen();
 				return;
 			}
-			if (event.altKey && event.key === "ArrowLeft") {
+			if (tabCycleStep !== null) {
+				event.preventDefault();
+				dispatch(tabCycleStep > 0 ? "下一个标签" : "上一个标签");
+				return;
+			}
+			if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key === "ArrowLeft") {
 				event.preventDefault();
 				void navigateHistory(-1);
 				return;
 			}
-			if (event.altKey && event.key === "ArrowRight") {
+			if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key === "ArrowRight") {
 				event.preventDefault();
 				void navigateHistory(1);
 				return;
@@ -400,6 +647,10 @@ function App() {
 				return;
 			}
 			if (key === "a") {
+				const target = event.target as HTMLElement | null;
+				if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+					return;
+				}
 				event.preventDefault();
 				const selection = document.getSelection();
 				if (selection && previewRef.current) {
@@ -407,7 +658,7 @@ function App() {
 				}
 				return;
 			}
-			const command = ({ o: "打开", s: "导出", p: "打印", t: "目录" } as Record<string,string>)[key];
+			const command = ({ o: "打开", s: "导出", p: "打印", t: "目录", w: "关闭标签" } as Record<string,string>)[key];
 			if (command) {
 				event.preventDefault();
 				// Wails binds Command on macOS. Control is a separate shortcut there.
@@ -509,21 +760,31 @@ function App() {
 				if (!href || href.startsWith("#") || isExternalHref(href)) return;
 
 				event.preventDefault();
+				if (isInteractionLocked() || switchingCountRef.current > 0) return;
 
-				void (async () => {
+				void enqueueFileOp(async () => {
+					if (isInteractionLocked()) return;
+					const prevTabId = tabsStateRef.current.activeId;
 					try {
 						const resolved = await ResolveWikiLink(href);
 						if (!resolved) {
 							setActionMessage(`Wiki link target not found: ${href}`);
 							return;
 						}
-						const next = await SetFile(resolved);
-						applyPayload(next);
-						setActionMessage(next.error ? next.error : `Navigated to ${resolved}  (Alt+← back, Alt+→ forward)`);
+						const result = await runSwitch("wiki", () => SetFile(resolved));
+						if (result.ok) {
+							if (tabsStateRef.current.activeId !== prevTabId) {
+								setActionMessage(`已切换到 ${fileBaseName(result.payload?.filePath || resolved)}`);
+							} else {
+								setActionMessage(`Navigated to ${resolved}  (Alt+← back, Alt+→ forward)`);
+							}
+						} else if (result.error) {
+							setActionMessage(result.error);
+						}
 					} catch {
 						setActionMessage(`Failed to resolve wiki link: ${href}`);
 					}
-				})();
+				});
 			};
 
 			previewEl.addEventListener("click", handleClick);
@@ -539,71 +800,230 @@ function App() {
 	};
 
 
-	const navigateHistory = async (step: -1 | 1) => {
-		const index = navIndex.current + step;
-		const path = navHistory.current[index];
-		const direction = step < 0 ? "back" : "forward";
-		if (!path) {
-			setActionMessage(step < 0 ? "No previous page." : "No next page.");
-			return;
-		}
-		const pending = { path, index };
-		pendingHistory.current = pending;
-		try {
-			const next = await SetFile(path);
-			if (next.error) {
-				setActionMessage(next.error);
+	const navigateHistory = (step: -1 | 1) => {
+		if (isInteractionLocked() || switchingCountRef.current > 0) return Promise.resolve();
+		return enqueueFileOp(async () => {
+			if (isInteractionLocked()) return;
+			const active = getActiveTab(tabsStateRef.current);
+			if (!active) {
+				setActionMessage(step < 0 ? "No previous page." : "No next page.");
 				return;
 			}
-			if (applyPayload(next)) {
-				setActionMessage(`Navigated ${direction}  (Alt+← back, Alt+→ forward)`);
+			const index = active.historyIndex + step;
+			const path = active.history[index];
+			const direction = step < 0 ? "back" : "forward";
+			if (!path) {
+				setActionMessage(step < 0 ? "No previous page." : "No next page.");
+				return;
 			}
-		} catch {
-			setActionMessage(`Failed to navigate ${direction}.`);
-		} finally {
-			if (pendingHistory.current === pending) pendingHistory.current = null;
-		}
+			const result = await runSwitch("history", () => SetFile(path), { targetHistoryIndex: index });
+			if (result.ok) {
+				setActionMessage(`Navigated ${direction}  (Alt+← back, Alt+→ forward)`);
+			} else if (result.error) {
+				setActionMessage(result.error);
+			}
+		});
 	};
 
-	const loadFromPath = async (pathValue: string) => {
+	const loadFromPath = async (pathValue: string): Promise<boolean> => {
 		const trimmed = pathValue.trim();
 		if (!trimmed) {
-			setActionMessage("Please enter a Markdown file path.");
+			setSwitchError("Please enter a Markdown file path.");
+			return false;
+		}
+		let succeeded = false;
+		await enqueueFileOp(async () => {
+			if (isInteractionLocked()) return;
+			const result = await runSwitch("open", () => SetFile(trimmed));
+			succeeded = result.ok;
+			if (result.ok) {
+				setActionMessage(result.created ? "File loaded." : `已切换到 ${fileBaseName(result.payload?.filePath || trimmed)}`);
+			}
+		});
+		return succeeded;
+	};
+
+	const openMarkdownFile = () =>
+		enqueueFileOp(async () => {
+			if (isInteractionLocked()) return;
+			const prevPath = getActiveTab(tabsStateRef.current)?.filePath ?? "";
+			const result = await runSwitch("open", () => OpenMarkdownFile(), { buffer: "other" });
+			if (result.ok && result.payload) {
+				if (result.payload.filePath !== prevPath) {
+					setActionMessage(result.created ? "File loaded." : `已切换到 ${fileBaseName(result.payload.filePath)}`);
+				}
+			}
+		});
+
+	const focusTabLater = (tabId: string) => {
+		requestAnimationFrame(() => document.getElementById(`md-tab-${tabId}`)?.focus());
+	};
+
+	const selectTabNow = async (tabId: string, focusButton = false) => {
+		if (isInteractionLocked()) return;
+		const current = tabsStateRef.current;
+		const target = current.tabs.find((tab) => tab.id === tabId);
+		if (!target) return;
+		if (current.activeId === tabId) {
+			if (focusButton) focusTabLater(tabId);
 			return;
 		}
-
-		try {
-			const next = await SetFile(trimmed);
-			applyPayload(next);
-			setActionMessage(next.error ? next.error : "File loaded.");
-		} catch {
-			setActionMessage("Failed to load file path. Check the path and permissions.");
+		const result = await runSwitch("activate", () => SetFile(target.filePath), { targetTabId: tabId });
+		if (result.ok) {
+			setActionMessage("");
+			if (focusButton) focusTabLater(tabId);
 		}
 	};
 
-	const openMarkdownFile = async () => {
-		try {
-			const next = await OpenMarkdownFile();
-			applyPayload(next);
-			setActionMessage(next.error ? next.error : "File loaded.");
-		} catch {
-			setActionMessage("Failed to open Markdown file.");
+	const selectTab = (tabId: string, focusButton = false) =>
+		enqueueFileOp(() => selectTabNow(tabId, focusButton));
+
+	const cycleTabNow = async (step: -1 | 1, focusButton = false) => {
+		if (isInteractionLocked()) return;
+		const current = tabsStateRef.current;
+		const firstId = cycleTabId(current, step);
+		if (!firstId) return;
+		const len = current.tabs.length;
+		const startIndex = current.tabs.findIndex((tab) => tab.id === current.activeId);
+		const originIndex = startIndex === -1 ? 0 : startIndex;
+		const skippedLabels: string[] = [];
+		let lastError = "";
+		for (let offset = 1; offset < len; offset++) {
+			const candidate = current.tabs[(originIndex + offset * step + len) % len];
+			const result = await runSwitch("activate", () => SetFile(candidate.filePath), {
+				targetTabId: candidate.id,
+				suppressError: true,
+			});
+			if (result.ok) {
+				if (skippedLabels.length > 0) {
+					setSwitchError(`无法切换到 ${skippedLabels.join("、")}：${lastError}（已跳过至 ${fileBaseName(candidate.filePath)}）`);
+				} else {
+					setActionMessage("");
+				}
+				if (focusButton) focusTabLater(candidate.id);
+				return;
+			}
+			skippedLabels.push(fileBaseName(candidate.filePath));
+			lastError = result.error || "Failed to load Markdown file.";
+		}
+		if (lastError) setSwitchError(lastError);
+	};
+
+	const cycleTab = (step: -1 | 1, focusButton = false) =>
+		enqueueFileOp(() => cycleTabNow(step, focusButton));
+
+	const closeTabByIdNow = async (tabId: string, restoreFocus = false) => {
+		if (isInteractionLocked()) return;
+		const current = tabsStateRef.current;
+		const closedIndex = current.tabs.findIndex((tab) => tab.id === tabId);
+		if (closedIndex === -1) return;
+		const plan = closeTab(current, tabId);
+		if (plan.shouldCloseWindow) {
+			void Window.Close();
+			return;
+		}
+		const hadFocus = restoreFocus || !!document.activeElement?.closest(`[data-tab-id="${tabId}"]`);
+		if (current.activeId !== tabId) {
+			commitTabs(plan.state);
+			if (hadFocus && plan.state.tabs.length > 0) {
+				const focusTarget = plan.state.tabs[Math.min(closedIndex, plan.state.tabs.length - 1)];
+				focusTabLater(focusTarget.id);
+			}
+			return;
+		}
+		const candidates = [
+			plan.nextActiveTab,
+			...plan.state.tabs.filter((tab) => tab.id !== plan.nextActiveTab?.id),
+		].filter((tab): tab is NonNullable<typeof plan.nextActiveTab> => !!tab);
+		const skippedLabels: string[] = [];
+		let lastError = "";
+		for (const candidate of candidates) {
+			const result = await runSwitch("close-activate", () => SetFile(candidate.filePath), {
+				closingTabId: tabId,
+				targetTabId: candidate.id,
+				suppressError: true,
+			});
+			if (result.ok) {
+				if (skippedLabels.length > 0) {
+					setSwitchError(`已跳过无法读取的标签（${skippedLabels.join("、")}）：${lastError}`);
+				} else {
+					setActionMessage("");
+				}
+				if (hadFocus) focusTabLater(candidate.id);
+				return;
+			}
+			skippedLabels.push(fileBaseName(candidate.filePath));
+			lastError = result.error || "Failed to load Markdown file.";
+		}
+		if (lastError) {
+			setSwitchError(`无法关闭当前标签，其余标签读取失败：${lastError}`);
+		}
+	};
+
+	const closeTabById = (tabId: string, restoreFocus = false) =>
+		enqueueFileOp(() => closeTabByIdNow(tabId, restoreFocus));
+
+	const closeActiveTab = () =>
+		enqueueFileOp(async () => {
+			if (isInteractionLocked()) return;
+			const active = getActiveTab(tabsStateRef.current);
+			if (!active) return;
+			await closeTabByIdNow(active.id, !!document.activeElement?.closest(".md-tab-list"));
+		});
+
+	const handlePathSubmit = async (event: FormEvent<HTMLFormElement>) => {
+		event.preventDefault();
+		const ok = await loadFromPath(pathDraft);
+		if (ok) {
+			setPathDraft("");
+			setPathInputOpen(false);
+		}
+	};
+
+	const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, tabId: string) => {
+		if (isInteractionLocked() || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+		const list = tabsStateRef.current.tabs;
+		if (event.key === "ArrowRight") {
+			event.preventDefault();
+			event.stopPropagation();
+			void cycleTab(1, true);
+		} else if (event.key === "ArrowLeft") {
+			event.preventDefault();
+			event.stopPropagation();
+			void cycleTab(-1, true);
+		} else if (event.key === "Home" && list.length > 0) {
+			event.preventDefault();
+			event.stopPropagation();
+			void selectTab(list[0].id, true);
+		} else if (event.key === "End" && list.length > 0) {
+			event.preventDefault();
+			event.stopPropagation();
+			void selectTab(list[list.length - 1].id, true);
+		} else if (event.key === "Delete" || event.key === "Backspace") {
+			event.preventDefault();
+			event.stopPropagation();
+			void closeTabById(tabId, true);
 		}
 	};
 
 	const exportHtml = async () => {
-		try {
-			const saved = await ExportHTMLWithDialog();
-			if (saved) {
-				setActionMessage(`Exported HTML to: ${saved}`);
+		if (switchingCountRef.current > 0 || isInteractionLocked() || !loadedRef.current) return;
+		await enqueueFileOp(async () => {
+			if (isInteractionLocked() || !loadedRef.current) return;
+			try {
+				const saved = await ExportHTMLWithDialog();
+				if (saved) {
+					setActionMessage(`Exported HTML to: ${saved}`);
+				}
+			} catch (error) {
+				const message = error instanceof Error ? error.message : "Export failed.";
+				setActionMessage(message);
 			}
-		} catch (error) {
-			const message = error instanceof Error ? error.message : "Export failed.";
-			setActionMessage(message);
-		}
+		});
 	};
 
 	const printToPdf = () => {
+		if (switchingCountRef.current > 0 || isInteractionLocked() || !loadedRef.current) return;
 		document.documentElement.classList.add("printing");
 		PrintPreview();
 		document.documentElement.classList.remove("printing");
@@ -651,6 +1071,7 @@ function App() {
 		catch (e) { setUpdateStatus(s => ({...s, state:"failed", message:String(e)})); }
 	};
 	const installStagedUpdate = async () => {
+		if (switchingCountRef.current > 0 || busy || payload.review?.updated) return;
 		setShowUpdate(true);
 		const position = reviewPosition.current;
 		const saved: Resume = payload.review && position && position.mode !== "阅读" ? position :
@@ -668,24 +1089,75 @@ function App() {
 	}, [actionMessage]);
 
 	const reading = !payload.review?.epoch || reviewMode === "阅读";
+	readingRef.current = reading;
+	const activeTab = getActiveTab(tabsState);
+	const labels = useMemo(() => tabDisplayLabels(tabsState.tabs), [tabsState.tabs]);
+	const hasTabs = tabsState.tabs.length > 0;
 	const canToggleToc = reading || reviewMode !== "对照";
 	const loaded = !!payload.filePath && !payload.error && !busy;
+	loadedRef.current = loaded;
 	const ready = updateStatus.state === "ready";
 	const available = ready || updateStatus.state === "available";
 	const updating = ["checking", "downloading", "installing"].includes(updateStatus.state);
 	const installable = !navigator.platform.startsWith("Linux");
-	const canInstall = ready && !busy && !payload.review?.updated;
+	const canInstall = ready && !busy && !switching && !payload.review?.updated;
+
+	useLayoutEffect(() => {
+		const root = rootRef.current;
+		if (!root) return;
+		const updateOffset = () => {
+			const shell = tabBarShellRef.current;
+			const height = hasTabs && shell ? Math.ceil(shell.getBoundingClientRect().height) : 0;
+			root.style.setProperty("--md-tabbar-offset", `${height}px`);
+		};
+		updateOffset();
+		if (!hasTabs || !tabBarShellRef.current || typeof ResizeObserver === "undefined") {
+			return;
+		}
+		const observer = new ResizeObserver(updateOffset);
+		observer.observe(tabBarShellRef.current);
+		return () => observer.disconnect();
+	}, [hasTabs, pathInputOpen]);
+
+	useLayoutEffect(() => {
+		if (pendingScrollRestore.current === null) return;
+		const target = pendingScrollRestore.current;
+		pendingScrollRestore.current = null;
+		window.scrollTo(0, target);
+	}, [tabsState.activeId, payload.filePath, payload.sequence]);
+
+	useEffect(() => {
+		if (!tabsState.activeId || !tabListRef.current) return;
+		const el = tabListRef.current.querySelector<HTMLElement>(`[id="md-tab-${tabsState.activeId}"]`);
+		el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+	}, [tabsState.activeId]);
+
+	useEffect(() => {
+		if (pathInputOpen) {
+			pathInputRef.current?.focus();
+		}
+	}, [pathInputOpen]);
+
+	useEffect(() => {
+		if (!payload.review?.epoch && activeTab) {
+			void Window.SetTitle(activeTab.title);
+		}
+	}, [payload.review?.epoch, activeTab?.title]);
+
 	const dispatch = useNativeMenu("app", {
-		打开: { run: openMarkdownFile, enabled: reading },
-		导出: { run: exportHtml, enabled: reading && loaded },
-		打印: { run: printToPdf, enabled: reading && loaded },
+		打开: { run: () => void openMarkdownFile(), enabled: reading },
+		关闭标签: { run: () => void closeActiveTab(), enabled: reading && hasTabs },
+		导出: { run: () => void exportHtml(), enabled: reading && loaded && !switching },
+		打印: { run: printToPdf, enabled: reading && loaded && !switching },
 		目录: { run: toggleToc, enabled: canToggleToc, checked: tocVisible && canToggleToc },
 		全屏: { run: toggleFullscreen },
 		Light: { run: () => setTheme("github-light"), checked: theme === "github-light" },
 		Dark: { run: () => setTheme("github-dark"), checked: theme === "github-dark" },
 		Sepia: { run: () => setTheme("github-sepia"), checked: theme === "github-sepia" },
-		后退: { run: () => navigateHistory(-1), enabled: reading && navIndex.current > 0 },
-		前进: { run: () => navigateHistory(1), enabled: reading && navIndex.current + 1 < navHistory.current.length },
+		后退: { run: () => void navigateHistory(-1), enabled: reading && !switching && !!activeTab && activeTab.historyIndex > 0 },
+		前进: { run: () => void navigateHistory(1), enabled: reading && !switching && !!activeTab && activeTab.historyIndex + 1 < activeTab.history.length },
+		上一个标签: { run: () => void cycleTab(-1), enabled: reading && tabsState.tabs.length > 1 },
+		下一个标签: { run: () => void cycleTab(1), enabled: reading && tabsState.tabs.length > 1 },
 		更新入口: {run: () => {}, label: available ? "更新 •" : "更新"},
 		检查更新: {run: checkForUpdates, enabled: !updating, label: updating ? updateStatus.message : ready ? "新版 " + updateStatus.latestVersion + " 已就绪" : "检查更新…"},
 		更新内容: {run: () => setShowUpdate(true), enabled: available, hidden: !available, label: "查看更新内容…"},
@@ -695,6 +1167,7 @@ function App() {
 		当前版本: {run: () => {}, enabled:false, label: "当前版本 " + (updateStatus.currentVersion || "开发版")},
 	});
 
+	const alertMessage = switchError || payload.error || (payload.review?.error ? `Review baseline unavailable: ${payload.review.error}` : "");
 	const showToc = toc.length > 0 && tocVisible;
 	const paper = (
 		<>
@@ -704,7 +1177,7 @@ function App() {
 	);
 
 	return (
-		<div className={`min-h-screen transition-colors duration-200 md-preview-root theme-shell-${theme}`}>
+		<div ref={rootRef} className={`min-h-screen transition-colors duration-200 md-preview-root theme-shell-${theme}${hasTabs ? " has-tabs" : ""}`}>
 			{showUpdate && <UpdateDialog status={updateStatus} auto={settings.autoUpdateEnabled && settings.installOnExit}
 				onClose={() => setShowUpdate(false)} onRetry={checkForUpdates}
 				onAuto={async () => {
@@ -712,7 +1185,7 @@ function App() {
 					setSettings(await SetAutomaticInstallation(enable));
 				}}
 				onInstall={async () => {
-					if (!canInstall) throw new Error("请先完成当前审阅，或返回阅读后再安装。");
+					if (!canInstall) throw new Error(switchingCountRef.current > 0 ? "正在切换文档，请稍后再安装。" : "请先完成当前审阅，或返回阅读后再安装。");
 					await installStagedUpdate();
 				}}
 				onDefer={async skip => {
@@ -720,27 +1193,162 @@ function App() {
 					setShowUpdate(false);
 				}} />}
 			<div className="mx-auto flex max-w-[1400px] flex-col gap-3 p-4">
+				{hasTabs ? (
+					<div ref={tabBarShellRef} className="md-tabbar-shell">
+					<header className="md-tabbar md-preview-panel" aria-label="文档标签栏">
+						<div className="md-tabbar-row">
+							<div ref={tabListRef} className="md-tab-list" role="tablist" aria-label="已打开的文档">
+								{tabsState.tabs.map((tab) => {
+									const isActive = tab.id === tabsState.activeId;
+									const label = labels.get(tab.id) || tab.title;
+									return (
+										<div key={tab.id} data-tab-id={tab.id} className={`md-tab ${isActive ? "is-active" : ""}`}>
+											<button
+												type="button"
+												role="tab"
+												id={`md-tab-${tab.id}`}
+												className="md-tab-button"
+												aria-selected={isActive}
+												aria-controls="md-tab-panel"
+												tabIndex={isActive ? 0 : -1}
+												title={tab.filePath}
+												disabled={!reading}
+												onClick={() => void selectTab(tab.id)}
+												onKeyDown={(event) => handleTabKeyDown(event, tab.id)}
+											>
+												{label}
+											</button>
+											<button
+												type="button"
+												className="md-tab-close"
+												aria-label={`关闭 ${label}`}
+												title={`关闭 ${tab.filePath}`}
+												disabled={!reading}
+												onClick={() => void closeTabById(tab.id)}
+											>
+												×
+											</button>
+										</div>
+									);
+								})}
+							</div>
+							<div className="md-tab-actions">
+								<button
+									type="button"
+									className="md-tab-action"
+									aria-label="打开文件"
+									title="打开文件 (Ctrl+O)"
+									disabled={!reading}
+									onClick={() => void openMarkdownFile()}
+								>
+									打开
+								</button>
+								<button
+									type="button"
+									className="md-tab-action"
+									aria-label="输入路径打开"
+									aria-expanded={pathInputOpen}
+									title="输入文件路径打开"
+									disabled={!reading}
+									onClick={() => setPathInputOpen((open) => !open)}
+								>
+									路径
+								</button>
+							</div>
+						</div>
+						{pathInputOpen ? (
+							<form className="md-path-form" onSubmit={(event) => void handlePathSubmit(event)}>
+								<input
+									ref={pathInputRef}
+									type="text"
+									className="md-path-input"
+									aria-label="Markdown 文件路径"
+									placeholder="输入 .md 或 .markdown 文件路径…"
+									value={pathDraft}
+									disabled={!reading}
+									onChange={(event) => setPathDraft(event.target.value)}
+									onKeyDown={(event) => {
+										if (event.key === "Escape") {
+											event.stopPropagation();
+											setPathInputOpen(false);
+										}
+									}}
+								/>
+								<button type="submit" className="md-tab-action md-tab-action-primary" disabled={!reading}>
+									打开路径
+								</button>
+								<button
+									type="button"
+									className="md-tab-action"
+									onClick={() => setPathInputOpen(false)}
+								>
+									取消
+								</button>
+							</form>
+						) : null}
+					</header>
+					</div>
+				) : null}
+
 				{busy || actionMessage ? (
 					<div className="md-preview-status md-preview-panel" role="status">
 						{busy ? statusUnknown : actionMessage}
 					</div>
 				) : null}
 
-				{payload.error || payload.review?.error ? (
+				{alertMessage ? (
 					<div role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-						{payload.error || `Review baseline unavailable: ${payload.review?.error}`}
+						{alertMessage}
 					</div>
 				) : null}
 
-				{payload.review?.epoch ? (
-					<Review key={payload.review.epoch} status={payload.review} theme={theme}
-						filePath={payload.filePath} version={payload.version} onPayload={applyPayload}
-						tocVisible={tocVisible} onMode={setReviewMode} resume={resume} position={reviewPosition}>
-						{paper}
-					</Review>
+				{!hasTabs && !busy ? (
+					<section className="md-preview-panel md-preview-main-panel">
+						<div className="md-empty-state">
+							<h1 className="md-empty-title">尚未打开 Markdown 文档</h1>
+							<p className="md-empty-hint">选择文件、拖入一个或多个 Markdown 文件，或输入路径打开。</p>
+							<div className="md-empty-actions">
+								<button
+									type="button"
+									className="md-tab-action md-tab-action-primary"
+									aria-label="打开文件"
+									onClick={() => void openMarkdownFile()}
+								>
+									打开文件…
+								</button>
+							</div>
+							<form className="md-path-form" onSubmit={(event) => void handlePathSubmit(event)}>
+								<input
+									type="text"
+									className="md-path-input"
+									aria-label="Markdown 文件路径"
+									placeholder="输入 .md 或 .markdown 文件路径…"
+									value={pathDraft}
+									onChange={(event) => setPathDraft(event.target.value)}
+								/>
+								<button type="submit" className="md-tab-action md-tab-action-primary">
+									打开路径
+								</button>
+							</form>
+						</div>
+					</section>
+				) : payload.review?.epoch ? (
+					<div id="md-tab-panel" role="tabpanel" aria-labelledby={activeTab ? `md-tab-${activeTab.id}` : undefined}>
+						<Review key={payload.review.epoch} status={payload.review} theme={theme}
+							filePath={payload.filePath} version={payload.version} onPayload={applyPayload}
+							tocVisible={tocVisible} onMode={setReviewMode} resume={resume} position={reviewPosition}
+							fileBusy={switching}>
+							{paper}
+						</Review>
+					</div>
 				) : (
-					<div className={`md-preview-content-layout ${showToc ? "" : "is-single-column"}`}>
-						<section className="md-preview-panel md-preview-main-panel">
+					<div
+						id={hasTabs ? "md-tab-panel" : undefined}
+						role={hasTabs ? "tabpanel" : undefined}
+						aria-labelledby={hasTabs && activeTab ? `md-tab-${activeTab.id}` : undefined}
+						className={`md-preview-content-layout ${showToc ? "" : "is-single-column"}`}
+					>
+						<section className="md-preview-panel md-preview-main-panel" aria-busy={switching || undefined}>
 							{paper}
 						</section>
 

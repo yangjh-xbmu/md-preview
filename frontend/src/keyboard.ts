@@ -7,3 +7,10 @@ export function isFullscreenShortcut(event: ShortcutEvent): boolean {
 export function isQuitShortcut(event: ShortcutEvent): boolean {
 	return event.key.toLowerCase() === "q" && event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
 }
+
+export function getTabCycleStep(event: ShortcutEvent): -1 | 1 | null {
+	if (event.key !== "Tab" || !event.ctrlKey || event.altKey || event.metaKey) {
+		return null;
+	}
+	return event.shiftKey ? -1 : 1;
+}
