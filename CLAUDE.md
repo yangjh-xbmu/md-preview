@@ -14,13 +14,13 @@
 - `app.go`: `App` 结构体、`LoadMarkdown`、`CurrentVersion`、本地图片白名单、文件监听和事件发送（`markdown-updated`）。`exportHTMLTemplate` 内嵌 Mermaid CDN 与初始化脚本，导出 HTML 在浏览器打开时自动渲染 mermaid 代码块。`newRenderer` 挂载 `goldmark-katex`，`$...$` / `$$...$$` 在服务端渲染为 KaTeX HTML（span + MathML + 内联 SVG），`markdownPolicy` 用精确白名单放行对应标签、class、em 度量内联样式和 SVG 属性。
 - `frontend/src/main.tsx`: 入口同时引入 `katex/dist/katex.min.css`，为服务端渲染的 KaTeX HTML 提供字体与布局样式。
 - `local_assets.go`: 解析 Markdown 相对图片路径，生成不暴露磁盘路径的资源 ID，只向 Wails WebView 提供当前文档渲染时登记的图片文件。
-- `frontend/src/App.tsx`: GitHub 风格 Markdown 展示界面，订阅 `markdown-updated`，将 HTTP、HTTPS 和邮件链接交给系统默认应用。`contentHtml` 与 `theme` 联合 effect 调用 `renderMermaidBlocks`，先于 Prism 把 `pre > code.language-mermaid` 替换为 `<div class="md-mermaid">` 并渲染 SVG。
+- `frontend/src/App.tsx`: GitHub 风格 Markdown 展示界面，订阅 `markdown-updated`，将 HTTP、HTTPS 和邮件链接交给系统默认应用。顶部 36px 横向标签条使用约 180px 可收缩矩形标签、内联文件图标和始终可见的 24px 关闭热区；活跃标签按整个标签节点做水平优先可见，不滚动正文，右端固定打开、路径和全部标签下拉。`contentHtml` 与 `theme` 联合 effect 调用 `renderMermaidBlocks`，先于 Prism 把 `pre > code.language-mermaid` 替换为 `<div class="md-mermaid">` 并渲染 SVG。
 - `frontend/src/mermaid.ts`: Mermaid 渲染助手。封装 `mermaid.initialize`、`mermaid.render`、主题映射（light/sepia → default，dark → dark）和按块错误处理。源码保存在 `data-mermaid-source` 属性，主题切换时据此重渲染。
 - `frontend/src/mermaid-shim.d.ts`: Mermaid 11 自带类型依赖 TS 5+ 语法，项目通过 `tsconfig.json` 的 `paths` 指向本地 shim，跳过 `node_modules/mermaid` 类型加载，避免拉入 `@types/d3-dispatch` 的语法错误。
 - `frontend/src/keyboard.ts`: 纯快捷键判断。`F11` 与 macOS `Option+F11` 切换原生全屏，精确 `Ctrl+Q` 调用 Wails `Quit` 退出应用，`Ctrl+Tab` / `Ctrl+Shift+Tab` 循环切换标签；谓词测试位于 `frontend/tests/keyboard.test.ts`。
 - `frontend/src/tabs.ts`: 同窗多标签纯状态模型。保存每页稳定身份、当前绝对路径、独立 Wiki 历史与滚动位置，处理路径去重、同名父目录消歧、关闭邻页优先级与空启动状态判断；单元测试位于 `frontend/tests/tabs.test.ts`，无头回归位于 `frontend/tests/tabs.mjs`。
 - `frontend/src/style.css`: Tailwind 入口。
-- `frontend/src/App.css`: 渲染内容细节样式。清除 Prism 运算符、实体、URL 和 CSS 字符串的默认半透明白底，使其背景与代码块主题一致。
+- `frontend/src/App.css`: 桌面壳与渲染内容细节样式。标签条在三套主题中保持贴顶全宽、矩形选中面和正文同色连接；正文为约 740px 居中阅读栏，右侧目录约 200px 并以竖线分隔，窄窗移到正文上方。宽表格单元格保有可读最小宽度并与代码块一样在内部横向滚动。清除 Prism 运算符、实体、URL 和 CSS 字符串的默认半透明白底，使其背景与代码块主题一致。
 - `frontend/bindings` 保存 Wails 3 生成的类型与服务调用。Go 提供内嵌的 `/wails/runtime.js`，npm 的同版本运行库只用于类型检查。修改服务后先构建前端以满足嵌入要求，重新生成绑定并提交。
 
 ## 验证命令
@@ -40,7 +40,7 @@
 | 主题选择 | `menu.go`、`nativeMenu.ts` | L1 依次切换三个主题并回到初始主题，每次读取系统菜单核对唯一选中项。查看 `theme-*.json` 和同名截图 | macOS 用进程菜单的 AXMenuItemMarkChar 判定单选状态。键盘焦点和读屏播报需单独检查 |
 | 自动更新 | `update.go`、`update_cache.go`、`update_darwin.go`、`UpdateDialog.tsx` | L0 检查签名、缓存、进程锁和回滚。无头验证静默提示、用户选择、阅读和审阅恢复 | 未覆盖真实窗口退出及 Windows 在用文件替换 |
 | 桌面加载与 Wiki 跳转 | `Wiki-Demo.md` 的 README 链接 | L1 新打包 macOS 应用，CUA 读取菜单、中文标题和链接，按角色与名称点击，等同一窗口显示 README 标题与正文 | 首次无障碍树可能只有外壳；点击回执可能为 `unverifiable`，必须回读 |
-| 无窗口 UI | `frontend/tests/headless.mjs`、`frontend/tests/tabs.mjs` | 加载正式构建、模拟 Wails 接口，模拟原生菜单命令、核对三主题、Wiki 点击和返回、多标签打开/批量拖入/去重/历史与滚动隔离/sticky 标签栏与不遮挡/切页在途门禁与失败取消恢复/启动竞态/连续快捷键与关闭焦点/坏邻页跳过/审阅边界/窄窗与打印隐藏。查看 ui-*.yaml 和 ui-*.png | 主题、Wiki 和多标签使用模拟接口。不会连接用户浏览器或启动 Wails |
+| 无窗口 UI | `frontend/tests/headless.mjs`、`frontend/tests/tabs.mjs` | 加载正式构建、模拟 Wails 接口，模拟原生菜单命令、核对三主题、Wiki 点击和返回、多标签打开/批量拖入/去重/历史与滚动隔离/sticky 标签栏与不遮挡/切页在途门禁与失败取消恢复/启动竞态/连续快捷键与关闭焦点/坏邻页跳过/审阅边界/窄窗与打印隐藏。标签回归用长文件名在 800px 第三个和 1280px 第十个检查完整当前标签，用坐标点击 ×，覆盖缩窄、重复打开、关闭邻页、后台关闭不选中、全部标签下拉、740px 阅读栏、200px 目录和宽表格/代码内部滚动。查看 ui-*.yaml、ui-*.png 和 tabs-wide-light.png | 主题、Wiki 和多标签使用模拟接口。不会连接用户浏览器或启动 Wails |
 | 原生证据 | `scripts/verify` | L2 校验三种主题唯一选中项、Wiki 跳转、无障碍点击路径、进程窗口、PNG 解码及尺寸。用 `go test ./scripts/verify` 回放正反例 | 视觉质量需查看图片。Windows 尚未接入原生验收 |
 
 基础检查用 `-offline`。已有原生证据用 `-replay DIR`，该入口不构建、不启动 GUI，只核对保存的记录。两者和默认无窗口检查均不能证明当前版本的原生桌面行为。

@@ -70,9 +70,12 @@ export async function runTabsTests(browser, outDir) {
     const longBody = Array.from({ length: 24 }, (_, i) => `<p>段落 ${i + 1}：用于滚动位置测试。</p>`).join('') +
       '<h2 id="mid-section">中段标题</h2>' +
       Array.from({ length: 36 }, (_, i) => `<p>段落 ${i + 25}：用于滚动位置测试。</p>`).join('');
+    const wideTable = '<table><thead><tr>' + Array.from({ length: 14 }, (_, i) => `<th>很宽的数据列标题 ${i + 1}</th>`).join('') +
+      '</tr></thead><tbody><tr>' + Array.from({ length: 14 }, (_, i) => `<td>长内容长内容长内容长内容 ${i + 1}</td>`).join('') + '</tr></tbody></table>';
+    const widePre = '<pre><code>' + 'wide_code_without_spaces_'.repeat(12) + '</code></pre>';
     const alphaBody = Array.from({ length: 18 }, (_, i) => `<p>段落 ${i + 1}：用于滚动位置测试。</p>`).join('') +
       '<p><a href="sub.md">子页</a></p>' +
-      '<h2 id="alpha-mid">Alpha 中段标题</h2>' +
+      '<h2 id="alpha-mid">Alpha 中段标题</h2>' + wideTable + widePre +
       Array.from({ length: 42 }, (_, i) => `<p>段落 ${i + 19}：用于滚动位置测试。</p>`).join('');
     const docs = {
       '/docs/a/alpha.md': { title: 'Alpha 初始', html: '<h1>Alpha 初始</h1>' + alphaBody },
@@ -261,6 +264,59 @@ export async function runTabsTests(browser, outDir) {
     };
   });
 
+
+  const readActiveCloseMetrics = () => page.evaluate(() => {
+    const active = document.querySelector('.md-tab.is-active');
+    const close = active?.querySelector('.md-tab-close');
+    const list = document.querySelector('.md-tab-list');
+    const actions = document.querySelector('.md-tab-actions');
+    if (!active || !close || !list) return { exists: false };
+    const activeRect = active.getBoundingClientRect();
+    const closeRect = close.getBoundingClientRect();
+    const listRect = list.getBoundingClientRect();
+    const actionsRect = actions?.getBoundingClientRect();
+    const x = closeRect.left + closeRect.width / 2;
+    const y = closeRect.top + closeRect.height / 2;
+    const hit = document.elementFromPoint(x, y);
+    return {
+      exists: true,
+      activeLeft: activeRect.left,
+      activeRight: activeRect.right,
+      closeLeft: closeRect.left,
+      closeRight: closeRect.right,
+      closeWidth: closeRect.width,
+      closeHeight: closeRect.height,
+      listLeft: listRect.left,
+      listRight: listRect.right,
+      viewportWidth: window.innerWidth,
+      hitClose: hit === close || close.contains(hit),
+      overlapsActions: !!actionsRect && closeRect.right > actionsRect.left + 0.5,
+      closeWithinList: closeRect.left >= listRect.left - 0.5 && closeRect.right <= listRect.right + 0.5,
+      activeWithinList: activeRect.left >= listRect.left - 0.5 && activeRect.right <= listRect.right + 0.5,
+      closeInsideActive: closeRect.left >= activeRect.left - 0.5 && closeRect.right <= activeRect.right + 0.5,
+    };
+  });
+
+  const assertActiveCloseUsable = async context => {
+    const metrics = await readActiveCloseMetrics();
+    assert.equal(metrics.exists, true, `${context}: active tab close button must exist`);
+    assert.equal(metrics.activeWithinList, true, `${context}: complete active tab must stay inside tab strip: ${JSON.stringify(metrics)}`);
+    assert.equal(metrics.closeWithinList, true, `${context}: close button must stay inside tab strip: ${JSON.stringify(metrics)}`);
+    assert.equal(metrics.closeInsideActive, true, `${context}: close button must stay inside active tab: ${JSON.stringify(metrics)}`);
+    assert.equal(metrics.overlapsActions, false, `${context}: close button must not overlap fixed actions: ${JSON.stringify(metrics)}`);
+    assert.ok(metrics.closeWidth >= 24 && metrics.closeHeight >= 24, `${context}: close hit area must be at least 24px: ${JSON.stringify(metrics)}`);
+    assert.equal(metrics.hitClose, true, `${context}: close center must hit the real close button: ${JSON.stringify(metrics)}`);
+  };
+
+  const clickActiveCloseByCoordinates = async () => {
+    const point = await page.evaluate(() => {
+      const close = document.querySelector('.md-tab.is-active .md-tab-close');
+      const rect = close.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    });
+    await page.mouse.click(point.x, point.y);
+  };
+
   // --- Empty launch + cancel + path input ---
   await page.goto('https://preview.invalid/?empty');
   await page.getByRole('button', { name: '打开文件' }).waitFor();
@@ -330,6 +386,214 @@ export async function runTabsTests(browser, outDir) {
   const labels = await page.getByRole('tab').allTextContents();
   assert.notEqual(labels[2], labels[3], 'same basename tabs show distinguishing labels');
   console.log('PASS US1 open, dedup, cancel, batch drop, duplicate basenames');
+
+  const longPaths = Array.from({ length: 10 }, (_, i) =>
+    `/docs/long/这是一份文件名特别特别长的Markdown设计审阅文档-${String(i + 1).padStart(3, '0')}.md`);
+  const openLongDocuments = async (width, count) => {
+    await page.setViewportSize({ width, height: 840 });
+    await page.goto('https://preview.invalid/');
+    await page.getByRole('heading', { name: 'Alpha 初始' }).waitFor();
+    await page.evaluate(paths => {
+      paths.forEach((path, index) => {
+        window.tabTest.docs[path] = {
+          title: `长文档 ${index + 1}`,
+          html: `<h1>长文档 ${index + 1}</h1><p>长文件名正文</p>`,
+        };
+      });
+      window.pickerQueue = paths;
+    }, longPaths.slice(0, count));
+    for (let i = 0; i < count; i++) {
+      await page.getByRole('button', { name: '打开文件' }).first().click();
+      await page.getByRole('heading', { name: `长文档 ${i + 1}` }).waitFor();
+    }
+    assert.equal(await page.getByRole('tab').count(), count + 1);
+  };
+
+  await openLongDocuments(800, 3);
+  await assertActiveCloseUsable('800px third long tab');
+  assert.equal(await page.locator('.md-tab.is-active svg.md-tab-file-icon').count(), 1, 'active tab must include inline file icon');
+  await clickActiveCloseByCoordinates();
+  await page.getByRole('heading', { name: '长文档 2' }).waitFor();
+  assert.equal(await page.getByRole('tab').count(), 3, 'coordinate click on visible close must close only the third long tab');
+
+  await openLongDocuments(1280, 10);
+  await assertActiveCloseUsable('1280px tenth long tab');
+  await page.setViewportSize({ width: 800, height: 840 });
+  await page.waitForTimeout(80);
+  await assertActiveCloseUsable('after narrowing to 800px');
+  await page.setViewportSize({ width: 1280, height: 840 });
+  await page.waitForTimeout(80);
+  await assertActiveCloseUsable('after restoring 1280px');
+  await page.setViewportSize({ width: 390, height: 840 });
+  await page.waitForTimeout(80);
+  await assertActiveCloseUsable('390px tenth long tab');
+  const narrowLabelMetrics = await page.locator('.md-tab').evaluateAll(tabs => tabs.map(tab => {
+    const button = tab.querySelector('.md-tab-button');
+    const label = tab.querySelector('.md-tab-label');
+    const buttonStyle = getComputedStyle(button);
+    const buttonRect = button.getBoundingClientRect();
+    const labelRect = label.getBoundingClientRect();
+    return {
+      title: tab.getAttribute('title'),
+      availableWidth: buttonRect.right - parseFloat(buttonStyle.paddingRight) - labelRect.left,
+    };
+  }));
+  assert.ok(narrowLabelMetrics.every(item => item.availableWidth >= 65), `every tab label must keep at least 65px available width at 390px: ${JSON.stringify(narrowLabelMetrics)}`);
+  const tabCountBeforeReopen = await page.getByRole('tab').count();
+  await page.waitForTimeout(80);
+  const reopenCallsBefore = await page.evaluate(currentPath => {
+    const list = document.querySelector('.md-tab-list');
+    list.scrollLeft = 0;
+    window.pickerQueue = [currentPath];
+    return window.setFileCalls.length;
+  }, longPaths[9]);
+  const scrolledAwayMetrics = await readActiveCloseMetrics();
+  assert.equal(scrolledAwayMetrics.closeWithinList, false, `manual scrollLeft=0 must hide the tenth active close button before reopening: ${JSON.stringify(scrolledAwayMetrics)}`);
+  await page.getByRole('button', { name: '打开文件' }).first().click();
+  await page.waitForFunction(
+    prev => window.setFileCalls.length > prev && (document.querySelector('.md-tab-list')?.scrollLeft ?? 0) > 0,
+    reopenCallsBefore,
+  );
+  await assertActiveCloseUsable('390px tenth long tab after reopening active document');
+  assert.equal(await page.getByRole('tab').count(), tabCountBeforeReopen, 'reopening the active document must not add a tab');
+  await page.setViewportSize({ width: 1280, height: 840 });
+  await page.waitForTimeout(80);
+  await clickActiveCloseByCoordinates();
+  await page.getByRole('heading', { name: '长文档 9' }).waitFor();
+  assert.equal(await page.getByRole('tab').count(), 10, 'coordinate click on visible close must close only the tenth long tab');
+  await assertActiveCloseUsable('newly activated neighbor after close');
+
+  const chromeMetrics = await page.evaluate(() => {
+    const shell = document.querySelector('.md-tabbar-shell');
+    const bar = document.querySelector('.md-tabbar');
+    const active = document.querySelector('.md-tab.is-active');
+    const activeButton = active?.querySelector('.md-tab-button');
+    const shellRect = shell.getBoundingClientRect();
+    const activeStyle = getComputedStyle(active);
+    const accent = getComputedStyle(active, '::before');
+    return {
+      shellLeft: shellRect.left,
+      shellRight: shellRect.right,
+      shellTop: shellRect.top,
+      shellHeight: shellRect.height,
+      viewportWidth: window.innerWidth,
+      shellPosition: getComputedStyle(shell).position,
+      barBackground: getComputedStyle(bar).backgroundColor,
+      activeBackground: activeStyle.backgroundColor,
+      activeRadius: activeStyle.borderRadius,
+      accentHeight: accent.height,
+      accentColor: accent.backgroundColor,
+      fontSize: getComputedStyle(activeButton).fontSize,
+    };
+  });
+  assert.equal(chromeMetrics.shellPosition, 'sticky');
+  assert.equal(chromeMetrics.shellTop, 0, 'tab strip must be flush with the top of the window');
+  assert.equal(chromeMetrics.shellLeft, 0, 'tab strip must span the full window width');
+  assert.equal(chromeMetrics.shellRight, chromeMetrics.viewportWidth, 'tab strip must span the full window width');
+  assert.ok(Math.abs(chromeMetrics.shellHeight - 36) <= 1, `tab strip must be 36px high: ${JSON.stringify(chromeMetrics)}`);
+  assert.equal(chromeMetrics.barBackground, 'rgb(243, 243, 252)', 'light tab strip must use #f3f3fc');
+  assert.equal(chromeMetrics.activeBackground, 'rgb(255, 255, 255)', 'active light tab must connect to the white reading surface');
+  assert.equal(chromeMetrics.accentColor, 'rgb(0, 75, 163)', 'active tab must use the #004ba3 top accent');
+  assert.equal(parseFloat(chromeMetrics.accentHeight), 2, 'active tab accent must be 2px high');
+  assert.equal(chromeMetrics.fontSize, '13px', 'tab label must use 13px type');
+  assert.equal(chromeMetrics.activeRadius, '0px', 'tabs must be rectangular');
+
+  await page.getByRole('button', { name: '全部标签' }).click();
+  await page.getByRole('menu', { name: '全部标签' }).waitFor();
+  assert.equal(await page.getByRole('menuitemradio').count(), 10, 'dropdown must list all open tabs');
+  assert.equal(await page.locator('.md-tab-menu-list [aria-checked="true"]').count(), 1, 'dropdown must highlight exactly one current tab');
+  await page.keyboard.press('Escape');
+  await page.getByRole('menu', { name: '全部标签' }).waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: '全部标签' }).click();
+  await page.locator('.md-tab-menu-list button').first().click();
+  await page.getByRole('heading', { name: 'Alpha 初始' }).waitFor();
+  assert.equal(await page.locator('.md-tab-menu-list').count(), 0, 'selecting a tab must close the dropdown');
+  await page.getByRole('button', { name: '全部标签' }).click();
+  await page.getByRole('menu', { name: '全部标签' }).waitFor();
+  await page.mouse.click(24, 420);
+  await page.getByRole('menu', { name: '全部标签' }).waitFor({ state: 'hidden' });
+
+  await page.evaluate(path => { window.pickerQueue = [path]; }, longPaths[8]);
+  await page.getByRole('button', { name: '打开文件' }).first().click();
+  await page.getByRole('heading', { name: '长文档 9' }).waitFor();
+  assert.equal(await page.getByRole('tab').count(), 10, 'reopening an existing long path must not duplicate its tab');
+  await assertActiveCloseUsable('duplicate reopen of long tab');
+  await page.locator('[role="tab"][title="/docs/a/alpha.md"]').click();
+  await page.getByRole('heading', { name: 'Alpha 初始' }).waitFor();
+  await assertActiveCloseUsable('switching back after duplicate reopen');
+
+  const readingMetrics = await page.evaluate(() => {
+    const body = document.querySelector('.markdown-body')?.getBoundingClientRect();
+    const toc = document.querySelector('.md-preview-toc')?.getBoundingClientRect();
+    const tocStyle = document.querySelector('.md-preview-toc') ? getComputedStyle(document.querySelector('.md-preview-toc')) : null;
+    const panelStyle = getComputedStyle(document.querySelector('.md-preview-main-panel'));
+    return body && toc ? {
+      bodyWidth: body.width,
+      tocWidth: toc.width,
+      bodyRight: body.right,
+      tocLeft: toc.left,
+      tocBorderLeft: tocStyle.borderLeftWidth,
+      panelShadow: panelStyle.boxShadow,
+      panelBorder: panelStyle.borderWidth,
+    } : null;
+  });
+  assert.ok(readingMetrics, 'Alpha document must expose reading body and integrated TOC');
+  assert.ok(Math.abs(readingMetrics.bodyWidth - 740) <= 1, `reading column must be about 740px: ${JSON.stringify(readingMetrics)}`);
+  assert.ok(Math.abs(readingMetrics.tocWidth - 200) <= 1, `integrated TOC must be about 200px: ${JSON.stringify(readingMetrics)}`);
+  assert.ok(readingMetrics.tocLeft >= readingMetrics.bodyRight, `TOC must not overlap reading column: ${JSON.stringify(readingMetrics)}`);
+  assert.equal(readingMetrics.tocBorderLeft, '1px', 'integrated TOC must use a vertical divider');
+  assert.equal(readingMetrics.panelShadow, 'none', 'reading body must not be a shadowed card');
+  assert.equal(readingMetrics.panelBorder, '0px', 'reading body must not be a bordered card');
+
+  const wideMetrics = await page.evaluate(() => {
+    const body = document.querySelector('.markdown-body');
+    const table = body?.querySelector('table');
+    const pre = body?.querySelector('pre');
+    return body && table && pre ? {
+      bodyWidth: body.getBoundingClientRect().width,
+      tableClient: table.clientWidth,
+      tableScroll: table.scrollWidth,
+      preClient: pre.clientWidth,
+      preScroll: pre.scrollWidth,
+      documentScrollWidth: document.documentElement.scrollWidth,
+      viewportWidth: window.innerWidth,
+    } : null;
+  });
+  assert.ok(wideMetrics, 'wide table/code fixture must exist');
+  assert.ok(wideMetrics.tableClient <= wideMetrics.bodyWidth + 1, `wide table must stay inside reading column: ${JSON.stringify(wideMetrics)}`);
+  assert.ok(wideMetrics.tableScroll > wideMetrics.tableClient + 120, `wide table must retain internal horizontal scrolling: ${JSON.stringify(wideMetrics)}`);
+  assert.ok(wideMetrics.preScroll > wideMetrics.preClient + 120, `wide code block must retain internal horizontal scrolling: ${JSON.stringify(wideMetrics)}`);
+  assert.ok(wideMetrics.documentScrollWidth <= wideMetrics.viewportWidth, `wide content must not scroll the whole page horizontally: ${JSON.stringify(wideMetrics)}`);
+  await page.screenshot({ path: join(outDir, 'tabs-wide-light.png'), animations: 'disabled' });
+
+  await page.setViewportSize({ width: 1280, height: 840 });
+  await page.goto('https://preview.invalid/');
+  await page.getByRole('heading', { name: 'Alpha 初始' }).waitFor();
+  await page.evaluate(() => { window.pickerQueue = ['/docs/b/beta.md']; });
+  await page.getByRole('button', { name: '打开文件' }).first().click();
+  await page.getByRole('heading', { name: 'Beta 初始' }).waitFor();
+  const callsBeforeBackgroundClose = await page.evaluate(() => window.setFileCalls.length);
+  const backgroundClosePoint = await page.evaluate(() => {
+    const close = document.querySelector('[data-tab-id] .md-tab-close');
+    const rect = close.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  });
+  await page.mouse.click(backgroundClosePoint.x, backgroundClosePoint.y);
+  await page.waitForFunction(() => document.querySelectorAll('[role="tab"]').length === 1);
+  assert.equal(await page.evaluate(() => window.setFileCalls.length), callsBeforeBackgroundClose, 'closing a background tab must not select/load it');
+  await page.getByRole('heading', { name: 'Beta 初始' }).waitFor();
+
+  await page.goto('https://preview.invalid/');
+  await page.getByRole('heading', { name: 'Alpha 初始' }).waitFor();
+  await page.evaluate(() => { window.pickerQueue = ['/docs/b/beta.md', '/docs/dir1/README.md', '/docs/dir2/README.md']; });
+  await page.getByRole('button', { name: '打开文件' }).first().click();
+  await page.getByRole('heading', { name: 'Beta 初始' }).waitFor();
+  await page.getByRole('button', { name: '打开文件' }).first().click();
+  await page.getByRole('heading', { name: '目录一 README' }).waitFor();
+  await page.getByRole('button', { name: '打开文件' }).first().click();
+  await page.getByRole('heading', { name: '目录二 README' }).waitFor();
+  assert.equal(await page.getByRole('tab').count(), 4);
+  console.log('PASS long-name overflow, coordinate close clicks, background close without selection');
 
   // --- US2: Scroll, Wiki history isolation, re-read on return, early & background events ---
   await page.locator('[role="tab"][title="/docs/a/alpha.md"]').click();

@@ -178,6 +178,25 @@ function getLanguageLabel(codeBlock: HTMLElement): string {
 	return language ? language.toUpperCase() : "";
 }
 
+const tabFileIcon = (
+	<svg className="md-tab-file-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+		<path d="M4 1.75h5.2L12 4.55v9.7H4z" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" />
+		<path d="M9 1.9v2.9h2.8" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" />
+	</svg>
+);
+
+const plusIcon = (
+	<svg className="md-tab-action-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+		<path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+	</svg>
+);
+
+const chevronDownIcon = (
+	<svg className="md-tab-action-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+		<path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+	</svg>
+);
+
 function App() {
 	const [payload, setPayload] = useState<PreviewPayload>({
 		filePath: "",
@@ -199,8 +218,10 @@ function App() {
 	const [actionMessage, setActionMessage] = useState("");
 	const [switchError, setSwitchError] = useState("");
 	const [tabsState, setTabsState] = useState<TabsState>(initialTabsState);
+	const [activeTabRevealSeq, setActiveTabRevealSeq] = useState(0);
 	const [pathInputOpen, setPathInputOpen] = useState(false);
 	const [pathDraft, setPathDraft] = useState("");
+	const [tabMenuOpen, setTabMenuOpen] = useState(false);
 	const [settings, setSettings] = useState({autoUpdateEnabled: true, installOnExit: true});
 	const [showUpdate, setShowUpdate] = useState(false);
 	const [resume, setResume] = useState<Resume>();
@@ -214,6 +235,7 @@ function App() {
 	const tabBarShellRef = useRef<HTMLDivElement | null>(null);
 	const previewRef = useRef<HTMLDivElement | null>(null);
 	const tabListRef = useRef<HTMLDivElement | null>(null);
+	const tabMenuButtonRef = useRef<HTMLButtonElement | null>(null);
 	const pathInputRef = useRef<HTMLInputElement | null>(null);
 	const lastSequence = useRef(0);
 	const opQueue = useRef<Promise<void>>(Promise.resolve());
@@ -374,7 +396,9 @@ function App() {
 		let targetScrollY: number | null = null;
 		const sameFileRefresh = next.filePath === prevPath && mode === "open";
 
-		if (!sameFileRefresh) {
+		if (sameFileRefresh) {
+			setActiveTabRevealSeq((seq) => seq + 1);
+		} else {
 			let updatedState = tabsStateRef.current;
 			if (mode === "open") {
 				const result = openTab(updatedState, next.filePath, leavingScrollY);
@@ -1126,17 +1150,71 @@ function App() {
 		window.scrollTo(0, target);
 	}, [tabsState.activeId, payload.filePath, payload.sequence]);
 
-	useEffect(() => {
-		if (!tabsState.activeId || !tabListRef.current) return;
-		const el = tabListRef.current.querySelector<HTMLElement>(`[id="md-tab-${tabsState.activeId}"]`);
-		el?.scrollIntoView({ block: "nearest", inline: "nearest" });
-	}, [tabsState.activeId]);
+	useLayoutEffect(() => {
+		const list = tabListRef.current;
+		const activeId = tabsState.activeId;
+		if (!list || !activeId) return;
+
+		const ensureActiveTabVisible = () => {
+			const tab = list.querySelector<HTMLElement>(`[data-tab-id="${activeId}"]`);
+			if (!tab) return;
+			const listRect = list.getBoundingClientRect();
+			const tabRect = tab.getBoundingClientRect();
+			const current = list.scrollLeft;
+			const tabStart = current + tabRect.left - listRect.left;
+			const tabEnd = tabStart + tabRect.width;
+			let next = current;
+			if (tabStart < current) {
+				next = tabStart;
+			} else if (tabEnd > current + list.clientWidth) {
+				next = tabEnd - list.clientWidth;
+			}
+			if (Math.abs(next - current) > 0.5) {
+				list.scrollLeft = Math.max(0, next);
+			}
+		};
+
+		ensureActiveTabVisible();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(ensureActiveTabVisible);
+		observer.observe(list);
+		const activeElement = list.querySelector<HTMLElement>(`[data-tab-id="${activeId}"]`);
+		if (activeElement) observer.observe(activeElement);
+		return () => observer.disconnect();
+	}, [tabsState.activeId, tabsState.tabs.length, activeTabRevealSeq]);
 
 	useEffect(() => {
 		if (pathInputOpen) {
 			pathInputRef.current?.focus();
 		}
 	}, [pathInputOpen]);
+
+	useEffect(() => {
+		if (!tabMenuOpen) return;
+		const closeOnOutsidePointer = (event: PointerEvent) => {
+			const target = event.target as Element | null;
+			if (!target?.closest(".md-tab-menu")) {
+				setTabMenuOpen(false);
+			}
+		};
+		const closeOnEscape = (event: KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			event.preventDefault();
+			event.stopPropagation();
+			setTabMenuOpen(false);
+			requestAnimationFrame(() => tabMenuButtonRef.current?.focus());
+		};
+		document.addEventListener("pointerdown", closeOnOutsidePointer, true);
+		document.addEventListener("keydown", closeOnEscape, true);
+		return () => {
+			document.removeEventListener("pointerdown", closeOnOutsidePointer, true);
+			document.removeEventListener("keydown", closeOnEscape, true);
+		};
+	}, [tabMenuOpen]);
+
+	useEffect(() => {
+		if (!hasTabs) setTabMenuOpen(false);
+	}, [hasTabs]);
 
 	useEffect(() => {
 		if (!payload.review?.epoch && activeTab) {
@@ -1192,10 +1270,10 @@ function App() {
 					await DeferUpdate(updateStatus.latestVersion, skip);
 					setShowUpdate(false);
 				}} />}
-			<div className="mx-auto flex max-w-[1400px] flex-col gap-3 p-4">
-				{hasTabs ? (
-					<div ref={tabBarShellRef} className="md-tabbar-shell">
-					<header className="md-tabbar md-preview-panel" aria-label="文档标签栏">
+
+			{hasTabs ? (
+				<div ref={tabBarShellRef} className="md-tabbar-shell">
+					<header className="md-tabbar" aria-label="文档标签栏">
 						<div className="md-tabbar-row">
 							<div ref={tabListRef} className="md-tab-list" role="tablist" aria-label="已打开的文档">
 								{tabsState.tabs.map((tab) => {
@@ -1216,7 +1294,8 @@ function App() {
 												onClick={() => void selectTab(tab.id)}
 												onKeyDown={(event) => handleTabKeyDown(event, tab.id)}
 											>
-												{label}
+												{tabFileIcon}
+												<span className="md-tab-label">{label}</span>
 											</button>
 											<button
 												type="button"
@@ -1224,7 +1303,11 @@ function App() {
 												aria-label={`关闭 ${label}`}
 												title={`关闭 ${tab.filePath}`}
 												disabled={!reading}
-												onClick={() => void closeTabById(tab.id)}
+												onMouseDown={(event) => event.stopPropagation()}
+												onClick={(event) => {
+													event.stopPropagation();
+													void closeTabById(tab.id);
+												}}
 											>
 												×
 											</button>
@@ -1235,13 +1318,17 @@ function App() {
 							<div className="md-tab-actions">
 								<button
 									type="button"
-									className="md-tab-action"
+									className="md-tab-action md-tab-action-open"
 									aria-label="打开文件"
 									title="打开文件 (Ctrl+O)"
 									disabled={!reading}
-									onClick={() => void openMarkdownFile()}
+									onClick={() => {
+										setTabMenuOpen(false);
+										void openMarkdownFile();
+									}}
 								>
-									打开
+									{plusIcon}
+									<span>打开</span>
 								</button>
 								<button
 									type="button"
@@ -1250,10 +1337,61 @@ function App() {
 									aria-expanded={pathInputOpen}
 									title="输入文件路径打开"
 									disabled={!reading}
-									onClick={() => setPathInputOpen((open) => !open)}
+									onClick={() => {
+										setTabMenuOpen(false);
+										setPathInputOpen((open) => !open);
+									}}
 								>
 									路径
 								</button>
+								<div className="md-tab-menu">
+									<button
+										ref={tabMenuButtonRef}
+										type="button"
+										className="md-tab-action md-tab-menu-button"
+										aria-label="全部标签"
+										title="列出全部标签"
+										aria-haspopup="menu"
+										aria-expanded={tabMenuOpen}
+										disabled={!reading}
+										onClick={() => {
+											setPathInputOpen(false);
+											setTabMenuOpen((open) => !open);
+										}}
+									>
+										{chevronDownIcon}
+									</button>
+									{tabMenuOpen ? (
+										<ul className="md-tab-menu-list" role="menu" aria-label="全部标签">
+											{tabsState.tabs.map((tab) => {
+												const isActive = tab.id === tabsState.activeId;
+												const label = labels.get(tab.id) || tab.title;
+												return (
+													<li key={tab.id} role="presentation">
+														<button
+															type="button"
+															role="menuitemradio"
+															aria-checked={isActive}
+															className={`md-tab-menu-item ${isActive ? "is-active" : ""}`}
+															title={tab.filePath}
+															disabled={!reading}
+															onClick={() => {
+																setTabMenuOpen(false);
+																void selectTab(tab.id, true);
+															}}
+														>
+															{tabFileIcon}
+															<span className="md-tab-menu-text">
+																<span className="md-tab-menu-label">{label}</span>
+																<span className="md-tab-menu-path">{tab.filePath}</span>
+															</span>
+														</button>
+													</li>
+												);
+											})}
+										</ul>
+									) : null}
+								</div>
 							</div>
 						</div>
 						{pathInputOpen ? (
@@ -1274,12 +1412,13 @@ function App() {
 										}
 									}}
 								/>
-								<button type="submit" className="md-tab-action md-tab-action-primary" disabled={!reading}>
+								<button type="submit" className="md-tab-action md-tab-action-primary" title="按输入路径打开" disabled={!reading}>
 									打开路径
 								</button>
 								<button
 									type="button"
 									className="md-tab-action"
+									title="取消路径输入"
 									onClick={() => setPathInputOpen(false)}
 								>
 									取消
@@ -1287,9 +1426,10 @@ function App() {
 							</form>
 						) : null}
 					</header>
-					</div>
-				) : null}
+				</div>
+			) : null}
 
+			<div className="md-app-body">
 				{busy || actionMessage ? (
 					<div className="md-preview-status md-preview-panel" role="status">
 						{busy ? statusUnknown : actionMessage}
@@ -1312,6 +1452,7 @@ function App() {
 									type="button"
 									className="md-tab-action md-tab-action-primary"
 									aria-label="打开文件"
+									title="打开文件 (Ctrl+O)"
 									onClick={() => void openMarkdownFile()}
 								>
 									打开文件…
@@ -1326,7 +1467,7 @@ function App() {
 									value={pathDraft}
 									onChange={(event) => setPathDraft(event.target.value)}
 								/>
-								<button type="submit" className="md-tab-action md-tab-action-primary">
+								<button type="submit" className="md-tab-action md-tab-action-primary" title="按输入路径打开">
 									打开路径
 								</button>
 							</form>
@@ -1348,12 +1489,12 @@ function App() {
 						aria-labelledby={hasTabs && activeTab ? `md-tab-${activeTab.id}` : undefined}
 						className={`md-preview-content-layout ${showToc ? "" : "is-single-column"}`}
 					>
-						<section className="md-preview-panel md-preview-main-panel" aria-busy={switching || undefined}>
+						<section className="md-preview-main-panel" aria-busy={switching || undefined}>
 							{paper}
 						</section>
 
 						{showToc ? (
-							<aside className="md-preview-toc md-preview-panel">
+							<aside className="md-preview-toc">
 								<h2 className="mb-3 text-sm font-semibold">目录</h2>
 								<nav aria-label="Table of contents">
 									<ul className="space-y-1">
@@ -1361,12 +1502,12 @@ function App() {
 											<li key={item.id} style={{ paddingLeft: `${Math.max(item.level - 1, 0) * 0.75}rem` }}>
 												<a href={`#${item.id}`} onClick={(event) => onTocNavigation(event.nativeEvent, item.id)} className="md-preview-subtle text-sm">
 													{item.text}
-												</a>
-											</li>
-										))}
-									</ul>
-								</nav>
-							</aside>
+													</a>
+												</li>
+											))}
+										</ul>
+									</nav>
+								</aside>
 						) : null}
 					</div>
 				)}
