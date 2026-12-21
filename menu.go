@@ -45,6 +45,8 @@ func buildMenu(platform string, review bool, send func(string)) (*application.Me
 	}
 	file := root.AddSubmenu("文件")
 	bind("打开", file.Add("打开…").SetAccelerator("CmdOrCtrl+o"))
+	bind("关闭标签", file.Add("关闭标签").SetAccelerator("CmdOrCtrl+w"))
+	file.AddSeparator()
 	bind("导出", file.Add("导出 HTML…").SetAccelerator("CmdOrCtrl+s"))
 	bind("打印", file.Add("打印或导出 PDF…").SetAccelerator("CmdOrCtrl+p"))
 	if platform == "windows" || platform == "linux" {
@@ -63,6 +65,9 @@ func buildMenu(platform string, review bool, send func(string)) (*application.Me
 	nav := root.AddSubmenu("导航")
 	bind("后退", nav.Add("后退").SetAccelerator("OptionOrAlt+left"))
 	bind("前进", nav.Add("前进").SetAccelerator("OptionOrAlt+right"))
+	nav.AddSeparator()
+	bind("上一个标签", nav.Add("上一个标签").SetAccelerator("Ctrl+Shift+tab"))
+	bind("下一个标签", nav.Add("下一个标签").SetAccelerator("Ctrl+tab"))
 	if review {
 		m := root.AddSubmenu("审阅")
 		bind("阅读", m.AddRadio("阅读", false).SetAccelerator("Escape"))

@@ -3,21 +3,31 @@
 /* POS: Main stylesheet for the Wails React preview surface. */
 
 .md-preview-root {
+  --md-shell-bg: #f8fafc;
+  --md-tabbar-offset: 0px;
+  --md-sticky-top: 1rem;
   min-height: 100vh;
   padding: 16px;
 }
 
+.md-preview-root.has-tabs {
+  --md-sticky-top: calc(var(--md-tabbar-offset) + 0.75rem);
+}
+
 .md-preview-root.theme-shell-github-light {
+  --md-shell-bg: #f8fafc;
   background: #f8fafc;
   color: #0f172a;
 }
 
 .md-preview-root.theme-shell-github-dark {
+  --md-shell-bg: #0f172a;
   background: #0f172a;
   color: #e5e7eb;
 }
 
 .md-preview-root.theme-shell-github-sepia {
+  --md-shell-bg: #f3e9d8;
   background: #f3e9d8;
   color: #3d2f1e;
 }
@@ -58,8 +68,8 @@
 
 .md-preview-content-layout .md-preview-toc {
   position: sticky;
-  top: 1rem;
-  max-height: calc(100vh - 5rem);
+  top: var(--md-sticky-top, 1rem);
+  max-height: calc(100vh - var(--md-sticky-top, 1rem) - 1rem);
   overflow: auto;
   line-height: 1.45;
 }
@@ -136,6 +146,300 @@
 
 .md-preview-root.theme-shell-github-dark .md-preview-select {
   border-color: rgba(139, 148, 158, 0.5);
+}
+
+/* Document tab bar */
+.md-tabbar-shell {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--md-shell-bg);
+  padding-top: 0.25rem;
+  padding-bottom: 0.25rem;
+  margin-top: -0.25rem;
+  margin-bottom: -0.25rem;
+}
+
+.md-tabbar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 0.65rem;
+  padding: 0.3rem 0.45rem;
+}
+
+.md-tabbar-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.md-tab-list {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  padding-bottom: 1px;
+}
+
+.md-tab {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  max-width: 220px;
+  border-radius: 0.42rem;
+  border: 1px solid transparent;
+  background: transparent;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.md-tab-button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 0.8rem;
+  line-height: 1.3;
+  padding: 0.26rem 0.2rem 0.26rem 0.55rem;
+  max-width: 184px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0.78;
+}
+
+.md-tab.is-active .md-tab-button {
+  font-weight: 600;
+  opacity: 1;
+}
+
+.md-tab-button:disabled,
+.md-tab-close:disabled,
+.md-tab-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.md-tab-close {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 0.9rem;
+  line-height: 1;
+  width: 1.35rem;
+  height: 1.35rem;
+  margin-right: 0.18rem;
+  border-radius: 0.3rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.55;
+}
+
+.md-tab-close:enabled:hover {
+  opacity: 1;
+  background: rgba(100, 116, 139, 0.2);
+}
+
+.md-tab-button:focus-visible,
+.md-tab-close:focus-visible,
+.md-tab-action:focus-visible,
+.md-path-input:focus-visible {
+  outline: 2px solid #0969da;
+  outline-offset: -1px;
+}
+
+.md-tab-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: 0 0 auto;
+}
+
+.md-tab-action {
+  appearance: none;
+  border: 1px solid rgba(100, 116, 139, 0.35);
+  background: transparent;
+  color: inherit;
+  border-radius: 0.38rem;
+  padding: 0.22rem 0.55rem;
+  font-size: 0.76rem;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.md-tab-action:enabled:hover {
+  background: rgba(100, 116, 139, 0.14);
+}
+
+.md-tab-action-primary {
+  border-color: #0969da;
+  background: #0969da;
+  color: #fff;
+}
+
+.md-tab-action-primary:enabled:hover {
+  background: #0858b9;
+}
+
+.md-path-form {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.md-path-input {
+  flex: 1 1 200px;
+  min-width: 0;
+  border: 1px solid rgba(100, 116, 139, 0.4);
+  border-radius: 0.38rem;
+  padding: 0.24rem 0.55rem;
+  font-size: 0.8rem;
+  line-height: 1.3;
+  background: transparent;
+  color: inherit;
+}
+
+.md-empty-state {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1.5rem 0.5rem;
+}
+
+.md-empty-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.md-empty-hint {
+  margin: 0;
+  font-size: 0.875rem;
+  opacity: 0.75;
+}
+
+.md-empty-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+/* Light tab theme */
+.md-preview-root.theme-shell-github-light .md-tabbar {
+  background: #ffffff;
+}
+
+.md-preview-root.theme-shell-github-light .md-tab:hover {
+  background: rgba(148, 163, 184, 0.14);
+}
+
+.md-preview-root.theme-shell-github-light .md-tab.is-active {
+  background: #eef5ff;
+  border-color: rgba(9, 105, 218, 0.45);
+  box-shadow: inset 0 -2px 0 #0969da;
+  color: #0f172a;
+}
+
+/* Dark tab theme */
+.md-preview-root.theme-shell-github-dark .md-tabbar {
+  background: #161b22;
+}
+
+.md-preview-root.theme-shell-github-dark .md-tab:hover {
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.md-preview-root.theme-shell-github-dark .md-tab.is-active {
+  background: #1f2d3d;
+  border-color: rgba(88, 166, 255, 0.55);
+  box-shadow: inset 0 -2px 0 #58a6ff;
+  color: #f0f6fc;
+}
+
+.md-preview-root.theme-shell-github-dark .md-tab-button:focus-visible,
+.md-preview-root.theme-shell-github-dark .md-tab-close:focus-visible,
+.md-preview-root.theme-shell-github-dark .md-tab-action:focus-visible,
+.md-preview-root.theme-shell-github-dark .md-path-input:focus-visible {
+  outline-color: #58a6ff;
+}
+
+.md-preview-root.theme-shell-github-dark .md-tab-action-primary {
+  border-color: #388bfd;
+  background: #1f6feb;
+  color: #fff;
+}
+
+/* Sepia tab theme */
+.md-preview-root.theme-shell-github-sepia .md-tabbar {
+  background: #f8efdc;
+}
+
+.md-preview-root.theme-shell-github-sepia .md-tab:hover {
+  background: rgba(138, 95, 31, 0.1);
+}
+
+.md-preview-root.theme-shell-github-sepia .md-tab.is-active {
+  background: #ead9b7;
+  border-color: rgba(138, 95, 31, 0.5);
+  box-shadow: inset 0 -2px 0 #8a5f1f;
+  color: #332515;
+}
+
+.md-preview-root.theme-shell-github-sepia .md-tab-button:focus-visible,
+.md-preview-root.theme-shell-github-sepia .md-tab-close:focus-visible,
+.md-preview-root.theme-shell-github-sepia .md-tab-action:focus-visible,
+.md-preview-root.theme-shell-github-sepia .md-path-input:focus-visible {
+  outline-color: #8a5f1f;
+}
+
+.md-preview-root.theme-shell-github-sepia .md-tab-action-primary {
+  border-color: #8a5f1f;
+  background: #8a5f1f;
+  color: #fff8ea;
+}
+
+.markdown-body :is(h1, h2, h3, h4, h5, h6),
+.markdown-body .footnotes li {
+  scroll-margin-top: var(--md-sticky-top, 1rem);
+}
+
+@media print {
+  .md-preview-root {
+    --md-tabbar-offset: 0px;
+    --md-sticky-top: 0px;
+  }
+
+  .md-tabbar-shell,
+  .md-tabbar,
+  .md-empty-actions {
+    display: none !important;
+  }
+}
+
+.printing .md-preview-root {
+  --md-tabbar-offset: 0px;
+  --md-sticky-top: 0px;
+}
+
+.printing .md-tabbar-shell,
+.printing .md-tabbar,
+.printing .md-empty-actions {
+  display: none !important;
 }
 
 .md-preview-root.theme-shell-github-sepia .md-preview-select {

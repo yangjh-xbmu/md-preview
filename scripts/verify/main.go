@@ -81,10 +81,13 @@ func verify(dir string, offline, required bool) error {
 	}
 	if err := runIn("frontend", dir, "keyboard-build", "node", "node_modules/typescript/bin/tsc",
 		"--target", "ES2020", "--module", "commonjs", "--strict", "--outDir", dir,
-		"src/keyboard.ts", "tests/keyboard.test.ts", "tests/reviewDiff.test.ts"); err != nil {
+		"src/keyboard.ts", "src/tabs.ts", "tests/keyboard.test.ts", "tests/tabs.test.ts", "tests/reviewDiff.test.ts"); err != nil {
 		return err
 	}
 	if err := run(dir, "keyboard", "node", filepath.Join(dir, "tests/keyboard.test.js")); err != nil {
+		return err
+	}
+	if err := run(dir, "tabs", "node", filepath.Join(dir, "tests/tabs.test.js")); err != nil {
 		return err
 	}
 	if err := run(dir, "review-diff", "node", filepath.Join(dir, "tests/reviewDiff.test.js")); err != nil {

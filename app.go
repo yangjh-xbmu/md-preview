@@ -695,6 +695,9 @@ func (a *App) OpenMarkdownFile() PreviewPayload {
 		return errorPayload(current, fmt.Sprintf("cannot open file dialog: %v", err))
 	}
 	if strings.TrimSpace(selected) == "" {
+		if current == "" {
+			return PreviewPayload{}
+		}
 		return a.refresh("", nil)
 	}
 

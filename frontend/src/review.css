@@ -227,17 +227,18 @@
 .review-spread .markdown-body { max-width: none; }
 .review-headings {
   position: sticky;
-  top: 0;
+  top: var(--md-tabbar-offset, 0px);
   z-index: 1;
   border-bottom: 1px solid var(--line);
   background: var(--paper);
   font-size: 14px;
 }
-.review-spread [data-selected] { scroll-margin-top: 84px; }
+.review-spread :is(h1, h2, h3, h4, h5, h6) { scroll-margin-top: calc(var(--md-tabbar-offset, 0px) + 3.5rem); }
+.review-spread [data-selected] { scroll-margin-top: calc(var(--md-tabbar-offset, 0px) + 84px); }
 .review-headings .review-indicator { flex-wrap: wrap; gap: 0 0.75rem; }
 .review-shell dialog button { padding: 7px 14px; }
 .review-shell dialog button:focus-visible { outline: 2px solid var(--accent); }
-.review-result { scroll-margin-block: 40px; }
+.review-result { scroll-margin-block: calc(var(--md-tabbar-offset, 0px) + 40px) 40px; }
 @media (max-width: 780px) {
   .review-spread .review-pane { padding: 4px; }
   .review-spread .review-pane:before { display: none; }

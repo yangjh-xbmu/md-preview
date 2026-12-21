@@ -1,4 +1,4 @@
-import { isFullscreenShortcut, isQuitShortcut } from "../src/keyboard";
+import { getTabCycleStep, isFullscreenShortcut, isQuitShortcut } from "../src/keyboard";
 
 type ShortcutEvent = {
 	key: string;
@@ -34,5 +34,11 @@ assert(isQuitShortcut(event({ key: "Q", ctrlKey: true })), "Ctrl+Q should normal
 assert(!isQuitShortcut(event({ key: "q", metaKey: true })), "Cmd+Q should not use the Ctrl+Q shortcut");
 assert(!isQuitShortcut(event({ key: "q", ctrlKey: true, altKey: true })), "Ctrl+Alt+Q should not quit");
 assert(!isQuitShortcut(event({ key: "q", ctrlKey: true, shiftKey: true })), "Ctrl+Shift+Q should not quit");
+
+assert(getTabCycleStep(event({ key: "Tab", ctrlKey: true })) === 1, "Ctrl+Tab should cycle next");
+assert(getTabCycleStep(event({ key: "Tab", ctrlKey: true, shiftKey: true })) === -1, "Ctrl+Shift+Tab should cycle previous");
+assert(getTabCycleStep(event({ key: "Tab", metaKey: true })) === null, "Cmd+Tab should not cycle tabs");
+assert(getTabCycleStep(event({ key: "Tab", ctrlKey: true, altKey: true })) === null, "Ctrl+Alt+Tab should not cycle tabs");
+assert(getTabCycleStep(event({ key: "Tab" })) === null, "plain Tab should not cycle tabs");
 
 console.log("keyboard shortcuts: pass");

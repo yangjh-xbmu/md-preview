@@ -28,6 +28,7 @@ type Props = {
 	onMode: (mode: string) => void;
 	resume?: Resume;
 	position: {current: Resume | undefined};
+	fileBusy: boolean;
 };
 export default function Review({
 	status,
@@ -40,6 +41,7 @@ export default function Review({
 	onMode,
 	resume,
 	position,
+	fileBusy,
 }: Props) {
 	const [session, setSession] = useState<Session>();
 	const [split, setSplit] = useState(false);
@@ -57,12 +59,14 @@ export default function Review({
 	const confirm = useRef<HTMLDialogElement>(null);
 	const scroll = useRef<number>();
 	const running = useRef(false);
+	const fileBusyRef = useRef(fileBusy);
+	fileBusyRef.current = fileBusy;
 	const anchors = useRef<(HTMLElement | undefined)[]>([]);
 	const targets = useRef<HTMLElement[]>([]);
 	const changes = session?.changes ?? [];
 	const current = changes[index];
 	const title = filePath.split(/[\\/]/).pop();
-	const disabled = busy || !!status.error || status.cleared;
+	const disabled = busy || fileBusy || !!status.error || status.cleared;
 	const comparing = !!session;
 	useEffect(() => {
 		if (busy || comparing || !status.pending || status.error) return;
@@ -105,6 +109,7 @@ export default function Review({
 		if (p.review?.epoch === status.epoch) onPayload(p);
 	}
 	function open(compare: boolean, latest = false, saved?: Resume) {
+		if (fileBusyRef.current) return;
 		if (session && !latest) {
 			setSplit(compare);
 			return;
@@ -133,6 +138,7 @@ export default function Review({
 		open(resume.mode === "对照", false, resume);
 	}, [resume, version, status.revision, status.pending]);
 	function finish(action: "clear" | "mark" | "close") {
+		if (fileBusyRef.current) return;
 		void run(async () => {
 			if (action === "clear") {
 				await ClearBaseline(status.epoch, status.revision);
@@ -239,7 +245,7 @@ export default function Review({
 		下一处: { run: () => setIndex(index + 1), enabled: !busy && index + 1 < changes.length },
 		查看最新变化: { run: () => open(split, true), enabled: updated && !disabled },
 		标记已阅: { run: () => finish("mark"), enabled: !disabled && !!current && !failed },
-		清除基线: { run: () => confirm.current?.showModal(), enabled: !!status.revision && !busy && !status.cleared },
+		清除基线: { run: () => confirm.current?.showModal(), enabled: !!status.revision && !busy && !fileBusy && !status.cleared },
 	});
 
 	const indicator = (
