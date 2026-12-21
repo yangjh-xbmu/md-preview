@@ -15,6 +15,15 @@ import (
 	"time"
 )
 
+func physicalTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestDesktopAssets(t *testing.T) {
 	handler := desktopAssets(&App{})
 	for _, tc := range []struct {
@@ -95,6 +104,156 @@ func TestValidateMarkdownFile(t *testing.T) {
 	}
 	if err := validateMarkdownFile(txt); err == nil {
 		t.Fatalf("expected unsupported extension error")
+	}
+}
+
+func requireSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+}
+
+func writeTestFile(t *testing.T, path, source string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDirectoryAliasesResolveToSameDocumentPath(t *testing.T) {
+	root := physicalTempDir(t)
+	docs := filepath.Join(root, "documents")
+	alpha := filepath.Join(docs, "alpha.md")
+	beta := filepath.Join(docs, "beta.md")
+	writeTestFile(t, alpha, "# Alpha\n\n![figure](figure.png)\n")
+	writeTestFile(t, beta, "# Beta\n")
+	writeTestFile(t, filepath.Join(docs, "figure.png"), "image")
+
+	alias := filepath.Join(root, "alias")
+	requireSymlink(t, docs, alias)
+	aliasAlpha := filepath.Join(alias, "alpha.md")
+
+	for _, tc := range []struct {
+		name    string
+		initial string
+		empty   bool
+		reopen  string
+	}{
+		{"alias then real", aliasAlpha, false, alpha},
+		{"empty then alias", aliasAlpha, true, alpha},
+		{"real then alias", alpha, false, aliasAlpha},
+		{"empty then real", alpha, true, aliasAlpha},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config{File: tc.initial}
+			if tc.empty {
+				cfg.File = ""
+			}
+			app, err := NewApp(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := app.LoadMarkdown()
+			if tc.empty {
+				if first.Error == "" || first.FilePath != "" {
+					t.Fatalf("unexpected empty startup payload: %+v", first)
+				}
+				first = app.SetFile(tc.initial)
+			}
+			if first.Error != "" {
+				t.Fatalf("initial load failed: %s", first.Error)
+			}
+			if first.FilePath != alpha {
+				t.Fatalf("expected initial path %q, got %q", alpha, first.FilePath)
+			}
+			if !strings.Contains(first.HTML, localAssetPrefix) {
+				t.Fatalf("relative image missing after path normalization: %s", first.HTML)
+			}
+
+			other := app.SetFile(beta)
+			if other.Error != "" || other.FilePath != beta {
+				t.Fatalf("beta load failed: %+v", other)
+			}
+			reopened := app.SetFile(tc.reopen)
+			if reopened.Error != "" {
+				t.Fatalf("reopen failed: %s", reopened.Error)
+			}
+			if reopened.FilePath != first.FilePath || app.currentFilePath() != first.FilePath {
+				t.Fatalf("expected reopened path %q, got payload %q and current %q", first.FilePath, reopened.FilePath, app.currentFilePath())
+			}
+		})
+	}
+}
+
+func TestSameNamedFilesInDifferentDirectoriesRemainDistinct(t *testing.T) {
+	root := physicalTempDir(t)
+	first := filepath.Join(root, "one", "same.md")
+	second := filepath.Join(root, "two", "same.md")
+	writeTestFile(t, first, "# First\n")
+	writeTestFile(t, second, "# Second\n")
+
+	app, err := NewApp(config{File: first, Watch: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := app.LoadMarkdown()
+	switched := app.SetFile(second)
+	if initial.Error != "" || switched.Error != "" {
+		t.Fatalf("loads failed: %q / %q", initial.Error, switched.Error)
+	}
+	if initial.FilePath != first || switched.FilePath != second || initial.FilePath == switched.FilePath {
+		t.Fatalf("same-named files collapsed: %q / %q", initial.FilePath, switched.FilePath)
+	}
+}
+
+func TestMarkdownFileSymlinkNameIsPreserved(t *testing.T) {
+	docs := physicalTempDir(t)
+	target := filepath.Join(docs, "target-dir", "target.md")
+	link := filepath.Join(docs, "alias.md")
+	writeTestFile(t, target, "# Target\n\n![figure](figure.png)\n")
+	writeTestFile(t, filepath.Join(docs, "figure.png"), "image")
+	requireSymlink(t, target, link)
+
+	app, err := NewApp(config{Watch: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byLink := app.SetFile(link)
+	if byLink.Error != "" {
+		t.Fatalf("link load failed: %s", byLink.Error)
+	}
+	if byLink.FilePath != link {
+		t.Fatalf("expected file symlink name %q, got %q", link, byLink.FilePath)
+	}
+	if !strings.Contains(byLink.HTML, localAssetPrefix) {
+		t.Fatalf("relative image did not stay beside file symlink: %s", byLink.HTML)
+	}
+	byTarget := app.SetFile(target)
+	if byTarget.Error != "" || byTarget.FilePath != target || byTarget.FilePath == byLink.FilePath {
+		t.Fatalf("file symlink and target collapsed: link %q, target %+v", byLink.FilePath, byTarget)
+	}
+}
+
+func TestResolveWikiLinkNormalizesDirectoryAliases(t *testing.T) {
+	root := physicalTempDir(t)
+	docs := filepath.Join(root, "documents")
+	current := filepath.Join(docs, "index.md")
+	writeTestFile(t, current, "# Index\n")
+	targetDir := filepath.Join(root, "notes")
+	target := filepath.Join(targetDir, "child.md")
+	writeTestFile(t, target, "# Child\n")
+	requireSymlink(t, targetDir, filepath.Join(docs, "notes-link"))
+
+	app, err := NewApp(config{File: current, Watch: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved := app.ResolveWikiLink("notes-link/child"); resolved != target {
+		t.Fatalf("expected wiki target %q, got %q", target, resolved)
 	}
 }
 
@@ -495,7 +654,7 @@ func TestResolveWikiLink(t *testing.T) {
 }
 
 func TestResolveWikiLink_ObsidianVault(t *testing.T) {
-	vaultDir := t.TempDir()
+	vaultDir := physicalTempDir(t)
 
 	// Create .obsidian directory to mark vault root
 	if err := os.MkdirAll(filepath.Join(vaultDir, ".obsidian"), 0o755); err != nil {
@@ -754,7 +913,7 @@ func TestSourceChanges(t *testing.T) {
 }
 
 func TestUnserializableFrontmatterPreservesDocument(t *testing.T) {
-	dir := t.TempDir()
+	dir := physicalTempDir(t)
 	current := filepath.Join(dir, "current.md")
 	target := filepath.Join(dir, "target.md")
 	for path, source := range map[string]string{current: "# Active", target: "---\nscore: .nan\n---\n# Target"} {
@@ -777,7 +936,7 @@ func TestUnserializableFrontmatterPreservesDocument(t *testing.T) {
 }
 
 func TestFailedSwitchPreservesDocument(t *testing.T) {
-	dir := t.TempDir()
+	dir := physicalTempDir(t)
 	path := filepath.Join(dir, "first.md")
 	image := filepath.Join(dir, "figure.png")
 	blocked := filepath.Join(dir, "blocked.md")
@@ -832,7 +991,7 @@ func TestCurrentVersion(t *testing.T) {
 }
 
 func TestExportHTMLWritesFileWithThemeAndSanitization(t *testing.T) {
-	dir := t.TempDir()
+	dir := physicalTempDir(t)
 	md := filepath.Join(dir, "note.md")
 	content := strings.Join([]string{
 		"# Note",
