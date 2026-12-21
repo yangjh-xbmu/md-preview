@@ -141,6 +141,8 @@ macOS 和 Windows 正式版默认每天检查一次，后台下载并验证更�
 - **稍后提醒** 推迟 24 小时，期间不会在退出时安装。**跳过此版本** 只跳过这一版。随时可以手动选择 **检查更新…** 再查看。
 - **自动检查更新** 和 **退出时自动安装** 可以分别关闭。手动检查会显示进度和错误，下载失败可以重试。
 
+检查更新和下载安装包时，macOS 和 Windows 会优先使用系统手动设置的代理，遇到重定向会按新地址重新选择。系统排除的地址和本机回环地址直连。没有适用的系统代理时，沿用 `HTTP_PROXY`、`HTTPS_PROXY` 和 `NO_PROXY` 环境变量，未设置时直连。暂不执行 PAC 脚本或自动发现代理。
+
 macOS v0.2.0 及更早版本需先从 [最新 Release](https://github.com/yangjh-xbmu/md-preview/releases/latest) 下载一次，解压到可写目录。Linux 仍需手动下载。开发构建不自动更新。
 
 遇到问题，请[提交 Issue](https://github.com/yangjh-xbmu/md-preview/issues)，附上系统、应用版本、复现步骤和最小 Markdown 示例。分享前请移除文档中的私人信息。
