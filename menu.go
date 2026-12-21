@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"runtime"
+	"strconv"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -47,6 +48,11 @@ func buildMenu(platform string, review bool, send func(string)) (*application.Me
 	bind("打开", file.Add("打开…").SetAccelerator("CmdOrCtrl+o"))
 	bind("关闭标签", file.Add("关闭标签").SetAccelerator("CmdOrCtrl+w"))
 	bind("重新打开关闭的标签页", file.Add("重新打开关闭的标签页").SetAccelerator("CmdOrCtrl+Shift+t"))
+	recent := file.AddSubmenu("最近关闭")
+	for i := 1; i <= 10; i++ {
+		id := "最近关闭" + strconv.Itoa(i)
+		bind(id, recent.Add(id).SetHidden(true))
+	}
 	file.AddSeparator()
 	bind("导出", file.Add("导出 HTML…").SetAccelerator("CmdOrCtrl+s"))
 	bind("打印", file.Add("打印或导出 PDF…").SetAccelerator("CmdOrCtrl+p"))

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -79,5 +80,77 @@ func TestQuietUpdateMenu(t *testing.T) {
 	items.apply(map[string]commandState{"更新入口": {Enabled: true, Label: "更新 •"}, "重启安装": {Enabled: true}, "更新内容": {Enabled: true}})
 	if top.Label() != "更新 •" || items["重启安装"].Hidden() || items["更新内容"].Hidden() {
 		t.Fatal("ready menu missing")
+	}
+}
+
+func TestRecentClosedMenu(t *testing.T) {
+	root, items := buildMenu("", false, func(string) {})
+	file := root.FindByLabel("文件")
+	if file == nil || !file.IsSubmenu() {
+		t.Fatal("expected 文件 submenu")
+	}
+	recent := file.GetSubmenu().FindByLabel("最近关闭")
+	if recent == nil || !recent.IsSubmenu() {
+		t.Fatal("expected 文件 > 最近关闭 submenu")
+	}
+	sub := recent.GetSubmenu()
+	for i := 1; i <= 10; i++ {
+		id := "最近关闭" + strconv.Itoa(i)
+		item := sub.ItemAt(i - 1)
+		if item == nil || item != items[id] {
+			t.Fatalf("slot %d mismatch for %s", i, id)
+		}
+		if !item.Hidden() || item.Enabled() {
+			t.Fatalf("%s should start hidden and disabled", id)
+		}
+	}
+	if sub.ItemAt(10) != nil {
+		t.Fatal("expected exactly 10 slots in 最近关闭 submenu")
+	}
+
+	items.apply(map[string]commandState{
+		"最近关闭1": {Enabled: true, Label: "dir-a/notes.md"},
+		"最近关闭2": {Enabled: true, Label: "dir-b/notes.md"},
+		"最近关闭3": {Hidden: true, Enabled: false},
+	})
+	if items["最近关闭1"].Hidden() || !items["最近关闭1"].Enabled() || items["最近关闭1"].Label() != "dir-a/notes.md" {
+		t.Fatal("最近关闭1 state not applied")
+	}
+	if items["最近关闭2"].Hidden() || !items["最近关闭2"].Enabled() || items["最近关闭2"].Label() != "dir-b/notes.md" {
+		t.Fatal("最近关闭2 state not applied")
+	}
+	for i := 3; i <= 10; i++ {
+		id := "最近关闭" + strconv.Itoa(i)
+		if !items[id].Hidden() || items[id].Enabled() {
+			t.Fatalf("unused %s should stay hidden and disabled", id)
+		}
+	}
+
+	items.apply(map[string]commandState{
+		"最近关闭1": {Enabled: true, Label: "notes.md"},
+		"最近关闭2": {Hidden: true, Enabled: false},
+	})
+	if items["最近关闭1"].Label() != "notes.md" || items["最近关闭1"].Hidden() || !items["最近关闭1"].Enabled() {
+		t.Fatal("最近关闭1 did not revert to basename label")
+	}
+	if !items["最近关闭2"].Hidden() || items["最近关闭2"].Enabled() {
+		t.Fatal("最近关闭2 should be hidden and disabled when unused")
+	}
+
+	items.apply(map[string]commandState{
+		"最近关闭1": {Hidden: false, Enabled: false, Label: "notes.md"},
+	})
+	if items["最近关闭1"].Hidden() || items["最近关闭1"].Enabled() {
+		t.Fatal("最近关闭1 should stay visible and disabled when locked")
+	}
+
+	items.apply(map[string]commandState{
+		"最近关闭1": {Hidden: true, Enabled: false},
+	})
+	for i := 1; i <= 10; i++ {
+		id := "最近关闭" + strconv.Itoa(i)
+		if !items[id].Hidden() || items[id].Enabled() {
+			t.Fatalf("%s should be hidden and disabled when empty", id)
+		}
 	}
 }

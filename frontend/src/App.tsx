@@ -61,6 +61,7 @@ import {
 	isEmptyConfigError,
 	navigateActiveTab,
 	openTab,
+	saveActiveScroll,
 	tabDisplayLabels,
 	type TabsState,
 } from "./tabs";
@@ -93,6 +94,7 @@ const fallbackMarkup = "<p>No Markdown file is loaded. Open a file or pass one o
 const statusUnknown = "Loading preview...";
 const themeStorageKey = "md-preview.theme";
 const backendLoadTimeoutMs = 3000;
+const maxClosedTabs = 10;
 
 function isExternalHref(href: string): boolean {
 	const normalized = href.trim().toLowerCase();
@@ -387,6 +389,7 @@ function App() {
 			targetTabId?: string;
 			closingTabId?: string;
 			targetHistoryIndex?: number;
+			restoreScrollY?: number;
 			silentCancel?: boolean;
 			silentSameFile?: boolean;
 			suppressError?: boolean;
@@ -458,7 +461,11 @@ function App() {
 				const result = openTab(updatedState, next.filePath, leavingScrollY);
 				updatedState = result.state;
 				created = result.created;
-				targetScrollY = created ? 0 : result.tab.scrollY;
+				targetScrollY = created ? (options.restoreScrollY ?? 0) : result.tab.scrollY;
+				if (created && options.restoreScrollY !== undefined) {
+					updatedState = saveActiveScroll(updatedState, targetScrollY);
+					targetScrollY = getActiveTab(updatedState)?.scrollY ?? 0;
+				}
 			} else if (mode === "activate" && options.targetTabId) {
 				const result = activateTab(updatedState, options.targetTabId, leavingScrollY);
 				updatedState = result.state;
@@ -1262,11 +1269,14 @@ function App() {
 				if (result.ok) {
 					setActionMessage(`已切换到 ${fileBaseName(alreadyOpen.filePath)}`);
 				} else if (result.error) {
-					setSwitchError(result.error);
+					setSwitchError(`无法重新打开 ${fileBaseName(alreadyOpen.filePath)}：${result.error}`);
 				}
 				return;
 			}
-			const result = await runSwitch("open", () => SetFile(entry.filePath), { suppressError: true });
+			const result = await runSwitch("open", () => SetFile(entry.filePath), {
+				suppressError: true,
+				restoreScrollY: entry.scrollY,
+			});
 			if (result.ok && result.payload) {
 				forgetClosed(entry.filePath);
 				setActionMessage(
@@ -1523,10 +1533,35 @@ function App() {
 		}
 	}, [payload.review?.epoch, activeTab?.title]);
 
+	const closedLabels = useMemo(
+		() => tabDisplayLabels(closedTabs.map((entry, index) => ({ id: String(index), filePath: entry.filePath }))),
+		[closedTabs],
+	);
+	const recentClosedCommands = useMemo(() => {
+		const entries: Record<string, { label?: string; hidden: boolean; run: () => void; enabled: boolean }> = {};
+		for (let index = 0; index < maxClosedTabs; index++) {
+			const entry = closedTabs[index];
+			entries[`最近关闭${index + 1}`] = entry
+				? {
+						run: () => void reopenClosedTab(entry.filePath),
+						label: closedLabels.get(String(index)) || fileBaseName(entry.filePath),
+						enabled: reading && !dialogOpen,
+						hidden: false,
+					}
+				: {
+						run: () => {},
+						enabled: false,
+						hidden: true,
+					};
+		}
+		return entries;
+	}, [closedTabs, closedLabels, reading, dialogOpen]);
+
 	const dispatch = useNativeMenu("app", {
 		打开: { run: () => void openMarkdownFile(), enabled: reading },
 		关闭标签: { run: () => void closeActiveTab(), enabled: reading && hasTabs },
 		重新打开关闭的标签页: { run: () => void reopenClosedTab(), enabled: reading && !dialogOpen && closedTabs.length > 0 },
+		...recentClosedCommands,
 		导出: { run: () => void exportHtml(), enabled: reading && loaded && !switching },
 		打印: { run: printToPdf, enabled: reading && loaded && !switching },
 		目录: { run: toggleToc, enabled: canToggleToc, checked: tocVisible && canToggleToc },
@@ -1739,7 +1774,11 @@ function App() {
 				) : null}
 
 				{alertMessage ? (
-					<div role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+					<div
+						role="alert"
+						className="fixed left-6 right-6 z-40 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700 shadow-md"
+						style={{ bottom: busy || actionMessage ? "48px" : "4px" }}
+					>
 						{alertMessage}
 					</div>
 				) : null}
