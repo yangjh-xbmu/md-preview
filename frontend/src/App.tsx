@@ -23,6 +23,7 @@ import {
 } from "../bindings/github.com/yangjh-xbmu/md-preview/app";
 import "github-markdown-css/github-markdown.css";
 import Prism from "prismjs";
+import { addColorSwatches } from "./colorSwatches";
 import "prismjs/components/prism-markup";
 import "prismjs/components/prism-clike";
 import "prismjs/components/prism-c";
@@ -475,6 +476,7 @@ function App() {
 		});
 
 		Prism.highlightAllUnder(root);
+		addColorSwatches(root);
 	}, [contentHtml, payload.review?.epoch]);
 
 	useEffect(() => {
