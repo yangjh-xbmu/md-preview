@@ -36,6 +36,21 @@ func TestReadOnlyEditMenu(t *testing.T) {
 	}
 }
 
+func TestMenuShortcuts(t *testing.T) {
+	_, items := buildMenu("", true, func(string) {})
+	for id, shortcut := range map[string]string{
+		"打开": "CmdOrCtrl+o", "导出": "CmdOrCtrl+s", "打印": "CmdOrCtrl+p",
+		"目录": "CmdOrCtrl+t", "全屏": "F11",
+		"后退": "OptionOrAlt+left", "前进": "OptionOrAlt+right",
+		"阅读": "Escape", "上一处": "k", "下一处": "j",
+	} {
+		want := application.NewMenuItem("").SetAccelerator(shortcut).GetAccelerator()
+		if got := items[id].GetAccelerator(); got != want {
+			t.Errorf("%s shortcut = %q, want %q", id, got, want)
+		}
+	}
+}
+
 func TestMenuProjection(t *testing.T) {
 	_, plain := buildMenu("", false, func(string) {})
 	if plain["修订"] != nil {

@@ -9,7 +9,14 @@ export function useNativeMenu(group: "app" | "review", commands: Record<string, 
 	useLayoutEffect(() => { current.current = commands; });
 	function dispatch(id: string) {
 		const command = current.current[id];
-		if (command?.run && command.enabled !== false && !document.querySelector("dialog[open]")) command.run();
+		if (!command?.run || command.enabled === false) return;
+		const dialog = document.querySelector<HTMLDialogElement>("dialog[open]");
+		if (dialog) {
+			// Native Escape can reach the menu before the WebView.
+			if (id === "阅读") dialog.close();
+			return;
+		}
+		command.run();
 	}
 	const items = Object.fromEntries(Object.entries(commands).map(([id, { enabled = true, checked = false }]) =>
 		[id, { enabled, checked }]));
