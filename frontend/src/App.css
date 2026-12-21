@@ -153,6 +153,20 @@
 .markdown-body > ol { list-style-type: decimal; }
 .markdown-body > ul { list-style-type: disc; }
 
+.markdown-body .md-swatch {
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  margin-right: 0.24em;
+  vertical-align: -0.08em;
+  border-radius: 2px;
+  background: linear-gradient(var(--swatch), var(--swatch)),
+    conic-gradient(#aaa 25%, white 0 50%, #aaa 0 75%, white 0) 0 0 / 6px 6px;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 25%), 0 0 0 1px rgb(255 255 255 / 35%);
+  pointer-events: none;
+  user-select: none;
+}
+
 .markdown-body img {
   max-width: 100%;
 }
@@ -386,6 +400,7 @@
 
 .markdown-body.theme-github-dark code,
 .markdown-body.theme-github-dark pre {
+  color: inherit;
   background: #161b22;
 }
 

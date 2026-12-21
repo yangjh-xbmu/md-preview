@@ -191,6 +191,8 @@ try {
   }));
   await heading('Still readable');
   await page.getByRole('alert').filter({ hasText: 'Damaged baseline' }).waitFor();
+  const { checkSwatches } = await import("./colorSwatches.mjs");
+  await checkSwatches(page, evidence);
   const { reviewBrowser } = await import("./reviewBrowser.mjs");
   await reviewBrowser(page, evidence);
   await page.addInitScript(pair => {
