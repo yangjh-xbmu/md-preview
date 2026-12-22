@@ -50,6 +50,7 @@ import FrontmatterTable from "./FrontmatterTable";
 import { getTabCycleStep, isFullscreenShortcut, isQuitShortcut } from "./keyboard";
 import { renderMermaidBlocks, reinitForTheme } from "./mermaid";
 import { clearSession, loadSession, saveSession, type TabSession } from "./session";
+import { rememberClosed, takeClosed, type ClosedTab } from "./closedTabs";
 import {
 	activateTab,
 	closeTab,
@@ -60,6 +61,7 @@ import {
 	isEmptyConfigError,
 	navigateActiveTab,
 	openTab,
+	saveActiveScroll,
 	tabDisplayLabels,
 	type TabsState,
 } from "./tabs";
@@ -92,6 +94,7 @@ const fallbackMarkup = "<p>No Markdown file is loaded. Open a file or pass one o
 const statusUnknown = "Loading preview...";
 const themeStorageKey = "md-preview.theme";
 const backendLoadTimeoutMs = 3000;
+const maxClosedTabs = 10;
 
 function isExternalHref(href: string): boolean {
 	const normalized = href.trim().toLowerCase();
@@ -223,6 +226,8 @@ function App() {
 	const [actionMessage, setActionMessage] = useState("");
 	const [switchError, setSwitchError] = useState("");
 	const [tabsState, setTabsState] = useState<TabsState>(initialTabsState);
+	const [closedTabs, setClosedTabs] = useState<ClosedTab[]>([]);
+	const [dialogOpen, setDialogOpen] = useState(false);
 	const [activeTabRevealSeq, setActiveTabRevealSeq] = useState(0);
 	const [pathInputOpen, setPathInputOpen] = useState(false);
 	const [pathDraft, setPathDraft] = useState("");
@@ -235,6 +240,7 @@ function App() {
 	const [updateStatus, setUpdateStatus] = useState<UpdateStatus>(initialUpdateStatus);
 	const [reviewMode, setReviewMode] = useState("阅读");
 	const tabsStateRef = useRef<TabsState>(initialTabsState);
+	const closedTabsRef = useRef<ClosedTab[]>([]);
 	const readingRef = useRef(true);
 	const rootRef = useRef<HTMLDivElement | null>(null);
 	const tabBarShellRef = useRef<HTMLDivElement | null>(null);
@@ -258,6 +264,17 @@ function App() {
 	const commitTabs = (next: TabsState) => {
 		tabsStateRef.current = next;
 		setTabsState(next);
+	};
+
+	const commitClosedTabs = (next: ClosedTab[]) => {
+		closedTabsRef.current = next;
+		setClosedTabs(next);
+	};
+
+	const forgetClosed = (filePath: string) => {
+		if (!filePath || closedTabsRef.current.length === 0) return;
+		const { entry, remaining } = takeClosed(closedTabsRef.current, filePath);
+		if (entry) commitClosedTabs(remaining);
 	};
 
 	const persistSession = (state: TabsState) => {
@@ -330,7 +347,10 @@ function App() {
 		if (!active && next.filePath) {
 			const opened = openTab(tabsStateRef.current, next.filePath);
 			commitTabs(opened.state);
-			if (!next.error) persistSession(opened.state);
+			if (!next.error) {
+				persistSession(opened.state);
+				forgetClosed(next.filePath);
+			}
 			active = opened.tab;
 		}
 		if (active && next.filePath && next.filePath !== active.filePath) {
@@ -369,6 +389,7 @@ function App() {
 			targetTabId?: string;
 			closingTabId?: string;
 			targetHistoryIndex?: number;
+			restoreScrollY?: number;
 			silentCancel?: boolean;
 			silentSameFile?: boolean;
 			suppressError?: boolean;
@@ -440,7 +461,11 @@ function App() {
 				const result = openTab(updatedState, next.filePath, leavingScrollY);
 				updatedState = result.state;
 				created = result.created;
-				targetScrollY = created ? 0 : result.tab.scrollY;
+				targetScrollY = created ? (options.restoreScrollY ?? 0) : result.tab.scrollY;
+				if (created && options.restoreScrollY !== undefined) {
+					updatedState = saveActiveScroll(updatedState, targetScrollY);
+					targetScrollY = getActiveTab(updatedState)?.scrollY ?? 0;
+				}
 			} else if (mode === "activate" && options.targetTabId) {
 				const result = activateTab(updatedState, options.targetTabId, leavingScrollY);
 				updatedState = result.state;
@@ -474,6 +499,7 @@ function App() {
 		if (!sameFileRefresh) {
 			scheduleScrollRestore(targetScrollY);
 		}
+		forgetClosed(next.filePath);
 		userFileActionRef.current = true;
 		documentReceivedRef.current = true;
 		if (next.sequence > lastSequence.current) {
@@ -1173,15 +1199,18 @@ function App() {
 			return;
 		}
 		const hadFocus = restoreFocus || !!document.activeElement?.closest(`[data-tab-id="${tabId}"]`);
+		const closingTab = current.tabs[closedIndex];
 		if (current.activeId !== tabId) {
 			commitTabs(plan.state);
 			persistSession(plan.state);
+			commitClosedTabs(rememberClosed(closedTabsRef.current, { filePath: closingTab.filePath, scrollY: closingTab.scrollY }));
 			if (hadFocus && plan.state.tabs.length > 0) {
 				const focusTarget = plan.state.tabs[Math.min(closedIndex, plan.state.tabs.length - 1)];
 				focusTabLater(focusTarget.id);
 			}
 			return;
 		}
+		const closingScrollY = currentLeavingScrollY() ?? closingTab.scrollY;
 		const candidates = [
 			plan.nextActiveTab,
 			...plan.state.tabs.filter((tab) => tab.id !== plan.nextActiveTab?.id),
@@ -1195,6 +1224,7 @@ function App() {
 				suppressError: true,
 			});
 			if (result.ok) {
+				commitClosedTabs(rememberClosed(closedTabsRef.current, { filePath: closingTab.filePath, scrollY: closingScrollY }));
 				if (skippedLabels.length > 0) {
 					setSwitchError(`已跳过无法读取的标签（${skippedLabels.join("、")}）：${lastError}`);
 				} else {
@@ -1220,6 +1250,46 @@ function App() {
 			const active = getActiveTab(tabsStateRef.current);
 			if (!active) return;
 			await closeTabByIdNow(active.id, !!document.activeElement?.closest(".md-tab-list"));
+		});
+
+	const reopenClosedTab = (filePath?: string) =>
+		enqueueFileOp(async () => {
+			if (isInteractionLocked()) return;
+			const { entry } = takeClosed(closedTabsRef.current, filePath);
+			if (!entry) return;
+			const current = tabsStateRef.current;
+			const alreadyOpen = current.tabs.find((tab) => tab.filePath === entry.filePath);
+			if (alreadyOpen) {
+				forgetClosed(entry.filePath);
+				if (alreadyOpen.id === current.activeId) return;
+				const result = await runSwitch("activate", () => SetFile(alreadyOpen.filePath), {
+					targetTabId: alreadyOpen.id,
+					suppressError: true,
+				});
+				if (result.ok) {
+					setActionMessage(`已切换到 ${fileBaseName(alreadyOpen.filePath)}`);
+				} else if (result.error) {
+					setSwitchError(`无法重新打开 ${fileBaseName(alreadyOpen.filePath)}：${result.error}`);
+				}
+				return;
+			}
+			const result = await runSwitch("open", () => SetFile(entry.filePath), {
+				suppressError: true,
+				restoreScrollY: entry.scrollY,
+			});
+			if (result.ok && result.payload) {
+				forgetClosed(entry.filePath);
+				setActionMessage(
+					result.created
+						? `已重新打开 ${fileBaseName(result.payload.filePath)}`
+						: `已切换到 ${fileBaseName(result.payload.filePath)}`,
+				);
+				return;
+			}
+			if (isReviewLocked()) return;
+			forgetClosed(entry.filePath);
+			const message = result.error || "Failed to load Markdown file.";
+			setSwitchError(`无法重新打开 ${fileBaseName(entry.filePath)}：${message}`);
 		});
 
 	const handlePathSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -1444,14 +1514,54 @@ function App() {
 	}, [hasTabs]);
 
 	useEffect(() => {
+		const sync = () => setDialogOpen(!!document.querySelector("dialog[open]"));
+		sync();
+		if (typeof MutationObserver === "undefined") return;
+		const observer = new MutationObserver(sync);
+		observer.observe(document.body, {
+			subtree: true,
+			childList: true,
+			attributes: true,
+			attributeFilter: ["open"],
+		});
+		return () => observer.disconnect();
+	}, []);
+
+	useEffect(() => {
 		if (!payload.review?.epoch && activeTab) {
 			void Window.SetTitle(activeTab.title);
 		}
 	}, [payload.review?.epoch, activeTab?.title]);
 
+	const closedLabels = useMemo(
+		() => tabDisplayLabels(closedTabs.map((entry, index) => ({ id: String(index), filePath: entry.filePath }))),
+		[closedTabs],
+	);
+	const recentClosedCommands = useMemo(() => {
+		const entries: Record<string, { label?: string; hidden: boolean; run: () => void; enabled: boolean }> = {};
+		for (let index = 0; index < maxClosedTabs; index++) {
+			const entry = closedTabs[index];
+			entries[`最近关闭${index + 1}`] = entry
+				? {
+						run: () => void reopenClosedTab(entry.filePath),
+						label: closedLabels.get(String(index)) || fileBaseName(entry.filePath),
+						enabled: reading && !dialogOpen,
+						hidden: false,
+					}
+				: {
+						run: () => {},
+						enabled: false,
+						hidden: true,
+					};
+		}
+		return entries;
+	}, [closedTabs, closedLabels, reading, dialogOpen]);
+
 	const dispatch = useNativeMenu("app", {
 		打开: { run: () => void openMarkdownFile(), enabled: reading },
 		关闭标签: { run: () => void closeActiveTab(), enabled: reading && hasTabs },
+		重新打开关闭的标签页: { run: () => void reopenClosedTab(), enabled: reading && !dialogOpen && closedTabs.length > 0 },
+		...recentClosedCommands,
 		导出: { run: () => void exportHtml(), enabled: reading && loaded && !switching },
 		打印: { run: printToPdf, enabled: reading && loaded && !switching },
 		目录: { run: toggleToc, enabled: canToggleToc, checked: tocVisible && canToggleToc },
@@ -1664,7 +1774,11 @@ function App() {
 				) : null}
 
 				{alertMessage ? (
-					<div role="alert" className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+					<div
+						role="alert"
+						className="fixed left-6 right-6 z-40 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700 shadow-md"
+						style={{ bottom: busy || actionMessage ? "48px" : "4px" }}
+					>
 						{alertMessage}
 					</div>
 				) : null}
